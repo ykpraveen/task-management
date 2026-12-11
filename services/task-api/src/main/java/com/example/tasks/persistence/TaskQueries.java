@@ -49,7 +49,7 @@ public class TaskQueries {
     /** Task history in chronological {@code (occurred_at, id)} order after {@code afterId}'s position. */
     public List<ActivityEvent> history(long taskId, EventPosition after, int limit) {
         String select = """
-                select e.id, e.task_id, e.actor_id, e.type, e.occurred_at, e.deadline_request_id,
+                select e.id, e.task_id, e.actor_id, e.type, e.occurred_at, e.deadline_request_id, e.comment_id, e.attachment_id,
                        array(select k from jsonb_object_keys(e.changes) k order by k) as fields,
                        array(select e.changes -> k ->> 'previous' from jsonb_object_keys(e.changes) k order by k) as previous,
                        array(select e.changes -> k ->> 'new' from jsonb_object_keys(e.changes) k order by k) as next
@@ -72,9 +72,9 @@ public class TaskQueries {
         for (int i = 0; i < fields.length; i++) {
             changes.put(fields[i], new ActivityEvent.Change(previous[i], next[i]));
         }
-        long requestId = rs.getLong("deadline_request_id");
         return new ActivityEvent(rs.getLong("id"), rs.getLong("task_id"), rs.getObject("actor_id", UUID.class),
-                rs.getString("type"), instant(rs, "occurred_at"), changes, rs.wasNull() ? null : requestId);
+                rs.getString("type"), instant(rs, "occurred_at"), changes, rs.getObject("deadline_request_id", Long.class),
+                rs.getObject("comment_id", Long.class), rs.getObject("attachment_id", Long.class));
     }
 
     private static String[] strings(Array array) throws SQLException {

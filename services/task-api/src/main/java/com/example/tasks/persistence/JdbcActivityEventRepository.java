@@ -40,11 +40,11 @@ public class JdbcActivityEventRepository implements ActivityEventRepository {
         Long id = jdbc.query(connection -> {
             PreparedStatement ps = connection.prepareStatement("""
                     insert into task.activity_event (task_id, actor_type, actor_id, type, occurred_at, changes,
-                        deadline_request_id)
+                        deadline_request_id, comment_id, attachment_id)
                     values (?, ?, ?, ?, ?,
                         coalesce((select jsonb_object_agg(f.field, jsonb_build_object('previous', f.previous, 'new', f.next))
                                   from unnest(?::text[], ?::text[], ?::text[]) as f(field, previous, next)), '{}'::jsonb),
-                        ?)
+                        ?, ?, ?)
                     returning id
                     """);
             ps.setLong(1, event.taskId());
@@ -56,6 +56,8 @@ public class JdbcActivityEventRepository implements ActivityEventRepository {
             ps.setArray(7, connection.createArrayOf("text", previous.toArray()));
             ps.setArray(8, connection.createArrayOf("text", next.toArray()));
             ps.setObject(9, event.deadlineRequestId(), Types.BIGINT);
+            ps.setObject(10, event.commentId(), Types.BIGINT);
+            ps.setObject(11, event.attachmentId(), Types.BIGINT);
             return ps;
         }, rs -> rs.next() ? rs.getLong(1) : null);
         return event.withId(id);
