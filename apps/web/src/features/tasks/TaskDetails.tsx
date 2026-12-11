@@ -18,6 +18,7 @@ import {
 import { DeadlineRequestPanel, REASON_MAX } from './DeadlineRequestPanel';
 import { CONFLICT_MESSAGE, ConflictNotice, PastDeadlineDialog, failureMessage } from './notices';
 import { TaskForm } from './TaskForm';
+import { TaskHistory } from './TaskHistory';
 import { formatDeadline, formatTimestamp } from './time';
 
 type OpenStatus = TaskApi.components['schemas']['OpenStatus'];
@@ -338,6 +339,8 @@ function TaskDetailsView({ api, session, userId, task, reload }: TaskDetailsView
       ) : null}
 
       <DeadlineRequestPanel api={api} session={session} userId={userId} task={task} onConflict={showConflict} />
+
+      <TaskHistory api={api} session={session} userId={userId} task={task} />
 
       <Dialog
         open={reasonDialog !== null}
