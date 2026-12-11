@@ -14,6 +14,8 @@ import { useCurrentUser, type SessionController } from '../../auth/session';
 export type TaskView = TaskApi.components['schemas']['TaskView'];
 export type HistoryEntry = TaskApi.components['schemas']['HistoryEntry'];
 export type DeadlineRequest = TaskApi.components['schemas']['DeadlineRequest'];
+export type Comment = TaskApi.components['schemas']['Comment'];
+export type Attachment = TaskApi.components['schemas']['Attachment'];
 
 export const PAGE_SIZE = 50;
 /** Retained pages per list; Load more stops offering further pages past this bound. */
@@ -70,6 +72,8 @@ export const taskKeys = {
   history: (userId: string, taskId: string) => [...taskKeys.detail(userId, taskId), 'history'] as const,
   deadlineRequests: (userId: string, taskId: string) =>
     [...taskKeys.detail(userId, taskId), 'deadline-requests'] as const,
+  comments: (userId: string, taskId: string) => [...taskKeys.detail(userId, taskId), 'comments'] as const,
+  attachments: (userId: string, taskId: string) => [...taskKeys.detail(userId, taskId), 'attachments'] as const,
 };
 
 /**
@@ -137,6 +141,145 @@ export function useTaskHistory(api: ApiClients, userId: string, taskId: string) 
     getNextPageParam: nextCursor,
     retry: retryRead,
   });
+}
+
+export function useComments(api: ApiClients, userId: string, taskId: string) {
+  return useInfiniteQuery({
+    queryKey: taskKeys.comments(userId, taskId),
+    queryFn: async ({ pageParam, signal }) =>
+      page(
+        unwrap(
+          await api.tasks.GET('/tasks/{id}/comments', {
+            params: { path: { id: taskId }, query: { limit: PAGE_SIZE, ...(pageParam ? { cursor: pageParam } : {}) } },
+            signal,
+          }),
+        ),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: nextCursor,
+    retry: retryRead,
+  });
+}
+
+/** Ready attachments only; TaskHistory reads the same cache entry to name files. */
+export function useAttachments(api: ApiClients, userId: string, taskId: string) {
+  return useInfiniteQuery({
+    queryKey: taskKeys.attachments(userId, taskId),
+    queryFn: async ({ pageParam, signal }) =>
+      page(
+        unwrap(
+          await api.tasks.GET('/tasks/{id}/attachments', {
+            params: { path: { id: taskId }, query: { limit: PAGE_SIZE, ...(pageParam ? { cursor: pageParam } : {}) } },
+            signal,
+          }),
+        ),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: nextCursor,
+    retry: retryRead,
+  });
+}
+
+interface Pages<T> {
+  pages: { items: T[]; nextCursor: string | null }[];
+  pageParams: unknown[];
+}
+
+/**
+ * Adds an item the server just confirmed to the end of a chronological list, without a
+ * refetch. When later pages are not loaded yet, the item belongs after them, so it is left for
+ * Load more to bring in rather than shown out of order. An item already present is not repeated.
+ */
+export function appendConfirmed<T extends { id: string }>(
+  queryClient: QueryClient,
+  key: readonly unknown[],
+  item: T,
+): void {
+  queryClient.setQueryData<Pages<T>>(key, (old) => {
+    if (!old) return { pages: [{ items: [item], nextCursor: null }], pageParams: [undefined] };
+    if (old.pages.some((p) => p.items.some((existing) => existing.id === item.id))) return old;
+    const last = old.pages[old.pages.length - 1];
+    if (!last || last.nextCursor !== null) return old;
+    return { ...old, pages: [...old.pages.slice(0, -1), { ...last, items: [...last.items, item] }] };
+  });
+}
+
+/**
+ * Fetches an attachment through the authenticated task API (a fresh access check on every
+ * request; there is no storage URL to reuse) and hands it to the browser as a download.
+ */
+export async function downloadAttachment(api: ApiClients, attachment: Attachment): Promise<void> {
+  const blob = unwrap(
+    await api.tasks.GET('/tasks/{id}/attachments/{attachmentId}/content', {
+      params: { path: { id: attachment.taskId, attachmentId: attachment.id } },
+      parseAs: 'blob',
+    }),
+  ) as Blob;
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = attachment.name;
+    link.rel = 'noopener';
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } finally {
+    // Give the browser a moment to start the download before the URL goes away.
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  }
+}
+
+export interface UploadRequest {
+  taskId: string;
+  file: File;
+  idempotencyKey: string;
+  signal: AbortSignal;
+  onProgress: (loadedBytes: number, totalBytes: number) => void;
+}
+
+export type UploadAttachment = (request: UploadRequest) => Promise<Attachment>;
+
+/**
+ * The default upload: an authenticated multipart POST through XMLHttpRequest, because fetch
+ * cannot report upload progress. Resolves with the created Attachment, rejects with ApiError
+ * for an HTTP failure and TypeError for a network failure, and reports a 401 to the session
+ * like the generated client does.
+ */
+export function xhrUpload(session: SessionController, baseUrl = '/api/v1'): UploadAttachment {
+  return ({ taskId, file, idempotencyKey, signal, onProgress }) =>
+    new Promise<Attachment>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${baseUrl}/tasks/${encodeURIComponent(taskId)}/attachments`);
+      xhr.responseType = 'text';
+      const token = session.accessToken();
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      xhr.setRequestHeader('Idempotency-Key', idempotencyKey);
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) onProgress(event.loaded, event.total);
+      };
+      xhr.onload = () => {
+        let body: unknown = null;
+        try {
+          body = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+        } catch {
+          body = null;
+        }
+        if (xhr.status === 401) session.handleUnauthenticated();
+        if (xhr.status >= 200 && xhr.status < 300 && body !== null) {
+          resolve(body as Attachment);
+        } else {
+          reject(new ApiError(xhr.status, isProblem(body) ? body : null));
+        }
+      };
+      xhr.onerror = () => reject(new TypeError('Network request failed'));
+      xhr.onabort = () => reject(new DOMException('Upload aborted', 'AbortError'));
+      signal.addEventListener('abort', () => xhr.abort(), { once: true });
+      const form = new FormData();
+      form.append('file', file, file.name);
+      xhr.send(form);
+    });
 }
 
 /** A task has at most one pending request; the first page holds the recent ones. */

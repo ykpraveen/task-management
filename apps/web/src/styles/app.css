@@ -283,3 +283,47 @@ button.primary {
   align-items: center;
   gap: var(--space-2);
 }
+
+/* Comments and attachments (US2) */
+.comment-list,
+.attachment-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  /* Markers stay: Safari drops list semantics for VoiceOver when list-style is none. */
+}
+
+.comment,
+.attachment {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.comment p,
+.attachment p {
+  margin: 0;
+}
+
+/* Plain text keeps the author's line breaks and wraps long words at 320 CSS px. */
+.comment-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.attachment-name {
+  overflow-wrap: anywhere;
+}
+
+.comment-meta,
+.attachment-meta {
+  color: var(--color-text-muted);
+}
+
+.comment-composer textarea {
+  width: 100%;
+  min-height: 6rem;
+}
+
+.upload-form progress {
+  width: 100%;
+}

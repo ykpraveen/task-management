@@ -15,6 +15,8 @@ import {
   useTask,
   useViewerId,
 } from './api';
+import { AttachmentPanel } from './AttachmentPanel';
+import { CommentThread } from './CommentThread';
 import { DeadlineRequestPanel, REASON_MAX } from './DeadlineRequestPanel';
 import { CONFLICT_MESSAGE, ConflictNotice, PastDeadlineDialog, failureMessage } from './notices';
 import { TaskForm } from './TaskForm';
@@ -339,6 +341,10 @@ function TaskDetailsView({ api, session, userId, task, reload }: TaskDetailsView
       ) : null}
 
       <DeadlineRequestPanel api={api} session={session} userId={userId} task={task} onConflict={showConflict} />
+
+      <CommentThread api={api} session={session} userId={userId} task={task} />
+
+      <AttachmentPanel api={api} session={session} userId={userId} task={task} />
 
       <TaskHistory api={api} session={session} userId={userId} task={task} />
 

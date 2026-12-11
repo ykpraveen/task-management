@@ -191,6 +191,58 @@ describe('TaskHistory', () => {
     expect(items()[0]).toHaveTextContent('System reminder sent');
   });
 
+  it('renders comment and attachment additions with actor, time and the file name', async () => {
+    const { view } = await renderHistory((server) => {
+      server.on(HISTORY, () =>
+        json({
+          items: [
+            entry('401', {
+              actor: ASSIGNEE_SUMMARY,
+              type: 'comment_added',
+              occurredAt: '2026-11-04T09:00:00Z',
+              commentId: '501',
+            }),
+            entry('402', {
+              actor: ASSIGNEE_SUMMARY,
+              type: 'attachment_added',
+              occurredAt: '2026-11-04T10:00:00Z',
+              attachmentId: '601',
+            }),
+            entry('403', { type: 'attachment_added', occurredAt: '2026-11-04T11:00:00Z', attachmentId: '602' }),
+          ],
+          nextCursor: null,
+        }),
+      );
+      server.on(`GET /tasks/${TASK_ID}/attachments`, () =>
+        json({
+          items: [
+            {
+              id: '601',
+              taskId: TASK_ID,
+              name: 'budget <draft>.xlsx',
+              contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              sizeBytes: 4096,
+              uploader: ASSIGNEE_SUMMARY,
+              createdAt: '2026-11-04T10:00:00Z',
+            },
+          ],
+          nextCursor: null,
+        }),
+      );
+    });
+
+    await waitFor(() => expect(items()).toHaveLength(3));
+    const [commented, named, unnamed] = items() as [HTMLElement, HTMLElement, HTMLElement];
+    expect(commented).toHaveTextContent('Avery Assignee added a comment');
+    expect(commented.querySelector('time')).toHaveAttribute('dateTime', '2026-11-04T09:00:00Z');
+    await waitFor(() => expect(named).toHaveTextContent('Avery Assignee added the attachment budget <draft>.xlsx'));
+    expect(named.querySelector('time')).toHaveAttribute('dateTime', '2026-11-04T10:00:00Z');
+    // A file not in the loaded attachment list still reads as a sentence, never as a raw ID.
+    expect(unnamed).toHaveTextContent('Casey Creator added an attachment');
+    expect(unnamed).not.toHaveTextContent('602');
+    expect(await axe(view.container)).toHaveNoViolations();
+  });
+
   it('says when there is no history and when it could not be loaded', async () => {
     const empty = await renderHistory();
     expect(await screen.findByText('No history yet.')).toBeInTheDocument();

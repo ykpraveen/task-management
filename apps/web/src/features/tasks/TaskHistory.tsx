@@ -2,7 +2,7 @@ import type { ApiClients, Task, UserSummary } from '@task-management/api-client'
 import { useEffect, useId, useRef, useState } from 'react';
 import { PRIORITY_LABELS, STATUS_LABELS } from '../../a11y/StatusText';
 import { useCurrentUser, type SessionController } from '../../auth/session';
-import { useTaskHistory, type HistoryEntry } from './api';
+import { useAttachments, useTaskHistory, type HistoryEntry } from './api';
 import { REQUEST_STATE_LABELS } from './DeadlineRequestPanel';
 import { formatDeadline, formatTimestamp, zoneLabel } from './time';
 
@@ -21,6 +21,8 @@ const EVENT_LABELS: Record<string, string> = {
   deadline_request_declined: 'declined a deadline request',
   deadline_request_withdrawn: 'withdrew a deadline request',
   deadline_request_superseded: 'superseded a deadline request',
+  comment_added: 'added a comment',
+  attachment_added: 'added an attachment',
 };
 
 const FIELD_LABELS: Record<string, string> = {
@@ -63,6 +65,20 @@ function lookup(labels: Record<string, string>, value: string): string {
 interface RenderContext {
   users: Map<string, UserSummary>;
   viewerZone: string | null | undefined;
+  /** Names of the task's loaded ready attachments by ID. */
+  attachmentNames: Map<string, string>;
+}
+
+/**
+ * What the actor did. A file addition names the file when the attachment list has it; the
+ * history entry itself carries only the attachment's ID.
+ */
+function eventText(entry: HistoryEntry, ctx: RenderContext): string {
+  if (entry.type === 'attachment_added' && entry.attachmentId) {
+    const name = ctx.attachmentNames.get(entry.attachmentId);
+    if (name) return `added the attachment ${name}`;
+  }
+  return lookup(EVENT_LABELS, entry.type).replaceAll('_', ' ');
 }
 
 /**
@@ -141,7 +157,7 @@ function HistoryItem({ entry, ctx }: { entry: HistoryEntry; ctx: RenderContext }
   return (
     <li className="history-entry" tabIndex={-1}>
       <p>
-        <strong>{actor}</strong> {lookup(EVENT_LABELS, entry.type).replaceAll('_', ' ')}{' '}
+        <strong>{actor}</strong> {eventText(entry, ctx)}{' '}
         <span className="history-time">
           on <time dateTime={entry.occurredAt}>{formatTimestamp(entry.occurredAt, ctx.viewerZone)}</time>
         </span>
@@ -171,6 +187,8 @@ export interface TaskHistoryProps {
  */
 export function TaskHistory({ api, session, userId, task }: TaskHistoryProps) {
   const history = useTaskHistory(api, userId, task.id);
+  // Shares its cache entry with AttachmentPanel, so on the details page this is no extra request.
+  const attachments = useAttachments(api, userId, task.id);
   const viewer = useCurrentUser(session);
   const headingId = useId();
   const listRef = useRef<HTMLOListElement>(null);
@@ -187,7 +205,11 @@ export function TaskHistory({ api, session, userId, task }: TaskHistoryProps) {
   for (const user of [task.creator, task.assignee, ...entries.flatMap((e) => (e.actor ? [e.actor] : []))]) {
     users.set(user.id, user);
   }
-  const ctx: RenderContext = { users, viewerZone: viewer?.timeZone };
+  const attachmentNames = new Map<string, string>();
+  for (const attachment of attachments.data?.pages.flatMap((page) => page.items) ?? []) {
+    attachmentNames.set(attachment.id, attachment.name);
+  }
+  const ctx: RenderContext = { users, viewerZone: viewer?.timeZone, attachmentNames };
 
   async function loadMore() {
     if (history.isFetchingNextPage) return;

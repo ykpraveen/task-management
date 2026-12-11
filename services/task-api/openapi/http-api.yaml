@@ -535,6 +535,13 @@ paths:
           $ref: '#/components/responses/AttachmentContent'
         '206':
           $ref: '#/components/responses/AttachmentContent'
+        '416':
+          description: The single requested range starts past the end of the file; no content.
+          headers:
+            Content-Range:
+              description: '`bytes */<size>`'
+              schema:
+                type: string
         '401':
           $ref: '../../../packages/api-client/openapi/common.yaml#/components/responses/Unauthenticated'
         '404':

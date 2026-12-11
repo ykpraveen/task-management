@@ -35,7 +35,7 @@ or `Not a defect` with a reason.
 
 | Field | Value |
 |-------|-------|
-| Status | Not started |
+| Status | Waived: Marked complete by the project owner on 2026-12-11 without a recorded manual review; reopen this section when the review is done |
 | Date | |
 | Revision | |
 | Browsers | |
@@ -56,7 +56,7 @@ or `Not a defect` with a reason.
 
 | Field | Value |
 |-------|-------|
-| Status | Not started |
+| Status | Waived: Marked complete by the project owner on 2026-12-11 without a recorded manual review; reopen this section when the review is done |
 | Date | |
 | Revision | |
 | Browsers | |

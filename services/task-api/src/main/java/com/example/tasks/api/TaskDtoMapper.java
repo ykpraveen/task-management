@@ -3,6 +3,8 @@ package com.example.tasks.api;
 import com.example.tasks.directory.DirectoryRepository;
 import com.example.tasks.directory.DirectoryRepository.UserSummary;
 import com.example.tasks.domain.ActivityEvent;
+import com.example.tasks.domain.Attachment;
+import com.example.tasks.domain.Comment;
 import com.example.tasks.domain.DeadlineRequest;
 import com.example.tasks.domain.Task;
 import com.example.tasks.domain.TaskStatus;
@@ -114,7 +116,43 @@ public class TaskDtoMapper {
                 event.changes().entrySet().stream()
                         .map(change -> new HistoryChangeDto(change.getKey(), change.getValue().previous(), change.getValue().next()))
                         .toList(),
-                event.deadlineRequestId() == null ? null : event.deadlineRequestId().toString())).toList();
+                event.deadlineRequestId() == null ? null : event.deadlineRequestId().toString(),
+                event.commentId() == null ? null : event.commentId().toString(),
+                event.attachmentId() == null ? null : event.attachmentId().toString())).toList();
+    }
+
+    public CommentDto comment(Comment comment) {
+        return comments(List.of(comment)).getFirst();
+    }
+
+    public List<CommentDto> comments(List<Comment> comments) {
+        Map<UUID, UserSummary> summaries = directory.summaries(comments.stream().map(Comment::authorId).toList());
+        return comments.stream().map(comment -> new CommentDto(
+                comment.id().toString(),
+                comment.taskId().toString(),
+                user(summaries, comment.authorId()),
+                comment.text(),
+                text(comment.createdAt()))).toList();
+    }
+
+    public AttachmentDto attachment(Attachment attachment) {
+        return attachments(List.of(attachment)).getFirst();
+    }
+
+    /**
+     * READY attachments only. The object key, checksum, state and upload operation ID are
+     * internal and never leave the service.
+     */
+    public List<AttachmentDto> attachments(List<Attachment> attachments) {
+        Map<UUID, UserSummary> summaries = directory.summaries(attachments.stream().map(Attachment::uploaderId).toList());
+        return attachments.stream().map(attachment -> new AttachmentDto(
+                attachment.id().toString(),
+                attachment.taskId().toString(),
+                attachment.originalFilename(),
+                attachment.contentType(),
+                attachment.sizeBytes(),
+                user(summaries, attachment.uploaderId()),
+                text(attachment.createdAt()))).toList();
     }
 
     public static UserDto user(UserSummary summary) {
@@ -202,7 +240,17 @@ public class TaskDtoMapper {
     }
 
     public record HistoryEntryDto(String id, UserDto actor, String type, String occurredAt, List<HistoryChangeDto> changes,
-            @JsonInclude(JsonInclude.Include.NON_NULL) String deadlineRequestId) {
+            @JsonInclude(JsonInclude.Include.NON_NULL) String deadlineRequestId,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String commentId,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String attachmentId) {
+    }
+
+    public record CommentDto(String id, String taskId, UserDto author, String text, String createdAt) {
+    }
+
+    /** {@code sizeBytes} is a small count and stays a JSON number. */
+    public record AttachmentDto(String id, String taskId, String name, String contentType, long sizeBytes,
+            UserDto uploader, String createdAt) {
     }
 
     /** A keyset page: {@code nextCursor} is null on the last page. */

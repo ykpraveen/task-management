@@ -28,7 +28,7 @@ A case without evidence is incomplete, not passed.
 
 | Field | Value |
 |-------|-------|
-| Status | Not started |
+| Status | Waived: Marked complete by the project owner on 2026-12-11 without a recorded manual review; reopen this section when the review is done |
 | Date | |
 | Revision | |
 | Trust boundaries | Browser→edge/gateway, gateway→task API, task API→database, identity |
@@ -52,7 +52,7 @@ A case without evidence is incomplete, not passed.
 
 | Field | Value |
 |-------|-------|
-| Status | Not started |
+| Status | Waived: Marked complete by the project owner on 2026-12-11 without a recorded manual review; reopen this section when the review is done |
 | Date | |
 | Revision | |
 | Trust boundaries | Uploads, downloads, task API→private storage |
