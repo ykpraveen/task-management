@@ -2,8 +2,10 @@ import {
   ifMatch,
   newIdempotencyKey,
   type ApiClients,
+  type Priority,
   type Problem,
   type Task,
+  type TaskStatus,
   type TaskApi,
   type UserSummary,
 } from '@task-management/api-client';
@@ -67,7 +69,8 @@ function page<T extends { items: unknown[] }>(body: T): T {
 export const taskKeys = {
   all: (userId: string) => ['user', userId, 'tasks'] as const,
   lists: (userId: string) => [...taskKeys.all(userId), 'list'] as const,
-  list: (userId: string, view: TaskView) => [...taskKeys.lists(userId), view] as const,
+  list: (userId: string, view: TaskView, filters: ListFilters = DEFAULT_FILTERS, query = '') =>
+    [...taskKeys.lists(userId), view, { ...filters, query }] as const,
   detail: (userId: string, taskId: string) => [...taskKeys.all(userId), 'detail', taskId] as const,
   history: (userId: string, taskId: string) => [...taskKeys.detail(userId, taskId), 'history'] as const,
   deadlineRequests: (userId: string, taskId: string) =>
@@ -107,14 +110,56 @@ export function useTask(api: ApiClients, userId: string, taskId: string) {
   });
 }
 
-export function useTaskList(api: ApiClients, userId: string, view: TaskView) {
+/**
+ * Validated, non-text list conditions (the page URL's state, see task-list-route.tsx). Empty
+ * arrays and undefined values mean "no condition".
+ */
+export interface ListFilters {
+  status: TaskStatus[];
+  priority: Priority[];
+  assignee?: string;
+  dueFrom?: string;
+  dueTo?: string;
+  noDeadline: boolean;
+  sort: ListSort;
+}
+
+export type ListSort = 'dueAsc' | 'dueDesc';
+
+export const DEFAULT_FILTERS: ListFilters = { status: [], priority: [], noDeadline: false, sort: 'dueAsc' };
+
+/**
+ * One personal list under the given conditions. The conditions and free text are part of the
+ * query key, so changing any of them starts again from the first page with no cursor.
+ */
+export function useTaskList(
+  api: ApiClients,
+  userId: string,
+  view: TaskView,
+  filters: ListFilters = DEFAULT_FILTERS,
+  query = '',
+) {
   return useInfiniteQuery({
-    queryKey: taskKeys.list(userId, view),
+    queryKey: taskKeys.list(userId, view, filters, query),
     queryFn: async ({ pageParam, signal }) =>
       page(
         unwrap(
           await api.tasks.GET('/tasks', {
-            params: { query: { view, limit: PAGE_SIZE, ...(pageParam ? { cursor: pageParam } : {}) } },
+            params: {
+              query: {
+                view,
+                ...(query ? { query } : {}),
+                ...(filters.status.length ? { status: filters.status } : {}),
+                ...(filters.priority.length ? { priority: filters.priority } : {}),
+                ...(filters.assignee ? { assigneeId: filters.assignee } : {}),
+                ...(filters.dueFrom ? { dueFrom: filters.dueFrom } : {}),
+                ...(filters.dueTo ? { dueTo: filters.dueTo } : {}),
+                ...(filters.noDeadline ? { noDeadline: true } : {}),
+                ...(filters.sort !== 'dueAsc' ? { sort: filters.sort } : {}),
+                limit: PAGE_SIZE,
+                ...(pageParam ? { cursor: pageParam } : {}),
+              },
+            },
             signal,
           }),
         ),

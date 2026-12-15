@@ -21,7 +21,7 @@ import { SignIn } from './auth/SignIn';
 import { SIGN_IN_PATH, requireSession, safeRedirectTarget, useCurrentUser, type SessionController } from './auth/session';
 import { TaskDetails } from './features/tasks/TaskDetails';
 import { TaskForm } from './features/tasks/TaskForm';
-import { TaskList } from './features/tasks/TaskList';
+import { TaskListPage, homeBeforeLoad, validateHomeSearch } from './features/tasks/task-list-route';
 
 export interface RouterContext {
   queryClient: QueryClient;
@@ -128,16 +128,17 @@ function SignInPage() {
 }
 
 function HomePage() {
-  const { api, session } = homeRoute.useRouteContext();
+  const { api, session, viewerId } = homeRoute.useRouteContext();
+  const search = homeRoute.useSearch();
+  const navigate = homeRoute.useNavigate();
   return (
-    <>
-      <h1>My tasks</h1>
-      <p>
-        <Link to="/tasks/new">New task</Link>
-      </p>
-      <TaskList api={api} session={session} view="assigned" />
-      <TaskList api={api} session={session} view="created" />
-    </>
+    <TaskListPage
+      key={viewerId ?? 'signed-out'}
+      api={api}
+      session={session}
+      search={search}
+      navigate={(next) => void navigate({ search: next })}
+    />
   );
 }
 
@@ -183,6 +184,8 @@ const authenticatedRoute = createRoute({
 const homeRoute = createRoute({
   getParentRoute: () => authenticatedRoute,
   path: '/',
+  validateSearch: validateHomeSearch,
+  beforeLoad: homeBeforeLoad,
   component: HomePage,
   staticData: { title: 'My tasks' },
 });

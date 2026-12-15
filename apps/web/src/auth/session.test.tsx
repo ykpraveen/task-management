@@ -196,7 +196,13 @@ describe('account teardown', () => {
     const app = await signedInWithState();
     await act(() => app.session.signIn(ASSIGNEE.email, ASSIGNEE.password));
 
-    expectTornDown(app);
+    // The teardown navigation may already have reloaded the home page for the next account
+    // (with no URL filters); nothing of the previous account survives.
+    const remaining = app.queryClient.getQueryCache().getAll().map((query) => query.queryKey);
+    expect(remaining.every((key) => key[0] === 'user' && key[1] === ASSIGNEE.id)).toBe(true);
+    expect(JSON.stringify(remaining)).not.toMatch(/blocked/);
+    expect(app.fake.client.removeAllChannels).toHaveBeenCalled();
+    expect(app.cleaner).toHaveBeenCalledTimes(1);
     expect(app.queryClient.getQueryData(['tasks', CREATOR.id, 'list'])).toBeUndefined();
     expect(app.session.currentUser()?.id).toBe(ASSIGNEE.id);
     expect(app.session.accessToken()).toBe(`token-${ASSIGNEE.id}`);

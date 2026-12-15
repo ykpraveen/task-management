@@ -15,8 +15,7 @@ import com.example.tasks.domain.Task;
 import com.example.tasks.domain.TaskStatus;
 import com.example.tasks.operations.ApiException;
 import com.example.tasks.operations.ProblemCode;
-import com.example.tasks.persistence.TaskQueries;
-import com.example.tasks.persistence.TaskQueries.TaskPosition;
+import com.example.tasks.persistence.TaskSearchRepository;
 import com.example.tasks.security.CurrentUser;
 import com.example.tasks.service.DeadlineRequestService;
 import com.example.tasks.service.TaskMutationTransaction;
@@ -28,7 +27,7 @@ import com.example.tasks.service.TaskService.DeadlinePatch;
 import com.example.tasks.service.TaskService.EditTask;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
-import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -62,24 +61,22 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1")
 public class TaskController {
 
-    /** List parameters this release accepts; the remaining contract filters arrive with US3. */
-    static final Set<String> LIST_PARAMETERS = Set.of("view", "sort", "limit", "cursor");
     static final Set<String> EDIT_FIELDS = Set.of("title", "description", "priority", "assigneeId", "dueAt",
             "dueTimeZone", "confirmPastDeadline");
 
     private final TaskService tasks;
     private final DeadlineRequestService requests;
     private final TaskMutationTransaction mutations;
-    private final TaskQueries queries;
+    private final TaskSearchRepository search;
     private final DirectoryRepository directory;
     private final TaskDtoMapper mapper;
 
     public TaskController(TaskService tasks, DeadlineRequestService requests, TaskMutationTransaction mutations,
-            TaskQueries queries, DirectoryRepository directory, TaskDtoMapper mapper) {
+            TaskSearchRepository search, DirectoryRepository directory, TaskDtoMapper mapper) {
         this.tasks = tasks;
         this.requests = requests;
         this.mutations = mutations;
-        this.queries = queries;
+        this.search = search;
         this.directory = directory;
         this.mapper = mapper;
     }
@@ -130,43 +127,12 @@ public class TaskController {
     }
 
     @GetMapping("/tasks")
-    Page<TaskDto> list(HttpServletRequest request, @RequestParam(required = false) String view,
-            @RequestParam(required = false) String sort, @RequestParam(required = false) String limit,
-            @RequestParam(required = false) String cursor) {
+    Page<TaskDto> list(HttpServletRequest request) {
         UUID actor = CurrentUser.require().id();
-        for (String name : request.getParameterMap().keySet()) {
-            if (!LIST_PARAMETERS.contains(name)) {
-                throw new ApiException(ProblemCode.VALIDATION_FAILED, "The request uses a list parameter that is not supported.");
-            }
-        }
-        TaskQueries.View listView = switch (view == null ? "" : view) {
-            case "assigned" -> TaskQueries.View.ASSIGNED;
-            case "created" -> TaskQueries.View.CREATED;
-            default -> throw ApiException.validation("view", "INVALID_VIEW", "Choose the assigned or created view.");
-        };
-        if (sort != null && !sort.equals("dueAsc")) {
-            throw ApiException.validation("sort", "UNSUPPORTED_SORT", "This sort order is not supported.");
-        }
-        int size = RequestValues.limit(limit);
-        String scope = "tasks:" + listView.name();
-        TaskPosition after = null;
-        if (cursor != null) {
-            List<String> parts = RequestValues.cursorParts(cursor, scope, 3);
-            try {
-                after = new TaskPosition(parts.get(0).isEmpty() ? null : Instant.parse(parts.get(0)),
-                        Instant.parse(parts.get(1)), Long.parseLong(parts.get(2)));
-            } catch (RuntimeException e) {
-                throw ApiException.validation("cursor", "INVALID_CURSOR", "The page cursor is invalid. Load the first page again.");
-            }
-        }
-        List<Task> found = queries.listForParticipant(actor, listView, after, size + 1);
-        List<Task> page = found.subList(0, Math.min(size, found.size()));
-        String next = null;
-        if (found.size() > size) {
-            Task last = page.getLast();
-            next = RequestValues.cursor(scope, last.deadline() == null ? "" : last.deadline().dueAt().toString(),
-                    last.createdAt().toString(), last.id().toString());
-        }
+        TaskListQuery query = TaskListQuery.parse(request.getParameterMap(), () -> viewerZone(actor));
+        List<Task> found = search.search(actor, query.search(), query.after(), query.limit() + 1);
+        List<Task> page = found.subList(0, Math.min(query.limit(), found.size()));
+        String next = found.size() > query.limit() ? query.nextCursor(page.getLast()) : null;
         return new Page<>(mapper.tasks(page, actor), next);
     }
 
@@ -414,6 +380,11 @@ public class TaskController {
             // fall through
         }
         throw ApiException.validation(field, "INVALID_USER_ID", "Choose a person from the list.");
+    }
+
+    /** The caller's selected IANA zone for inclusive date filters (default zone if unknown). */
+    private ZoneId viewerZone(UUID actor) {
+        return directory.find(actor).map(DirectoryRepository.DirectoryEntry::timeZone).orElseGet(directory::defaultZone);
     }
 
     private static String normalized(String query) {

@@ -230,6 +230,55 @@ class TaskApiIntegrationTest {
         }
     }
 
+    // ------------------------------------------------------------------ list search (US3)
+
+    @Nested
+    class ListSearch {
+
+        @Test
+        void filtersAreAndCombinedAndPagesFollowBoundCursors() throws Exception {
+            createTask(CREATOR, ASSIGNEE, "Budget review");
+            createTask(CREATOR, ASSIGNEE, "Budget draft");
+            createTask(CREATOR, ASSIGNEE, "Travel plan");
+
+            MvcResult first = mvc.perform(as(ASSIGNEE, get("/api/v1/tasks").param("view", "assigned")
+                            .param("query", "budget").param("status", "todo").param("noDeadline", "true").param("limit", "1")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items.length()").value(1))
+                    .andExpect(jsonPath("$.nextCursor").isString())
+                    .andReturn();
+            String cursor = JsonPath.read(first.getResponse().getContentAsString(), "$.nextCursor");
+
+            mvc.perform(as(ASSIGNEE, get("/api/v1/tasks").param("view", "assigned").param("query", "budget")
+                            .param("status", "todo").param("noDeadline", "true").param("limit", "1").param("cursor", cursor)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items.length()").value(1))
+                    .andExpect(jsonPath("$.items[0].title", containsString("Budget")))
+                    .andExpect(jsonPath("$.nextCursor").value(nullValue()));
+
+            expectProblem(mvc.perform(as(ASSIGNEE, get("/api/v1/tasks").param("view", "assigned").param("query", "travel")
+                    .param("cursor", cursor))), 422, "VALIDATION_FAILED");
+        }
+
+        @Test
+        void conflictingUnknownAndOutOfRangeParametersAre422() throws Exception {
+            expectProblem(mvc.perform(as(ASSIGNEE, get("/api/v1/tasks").param("view", "assigned")
+                    .param("noDeadline", "true").param("dueFrom", "2026-01-01"))), 422, "VALIDATION_FAILED");
+            expectProblem(mvc.perform(as(ASSIGNEE, get("/api/v1/tasks").param("view", "assigned")
+                    .param("creatorId", OUTSIDER.toString()))), 422, "VALIDATION_FAILED");
+            expectProblem(mvc.perform(as(ASSIGNEE, get("/api/v1/tasks").param("view", "assigned").param("limit", "101"))),
+                    422, "VALIDATION_FAILED");
+        }
+
+        @Test
+        void anAssigneeFilterCannotWidenTheCallersView() throws Exception {
+            createTask(CREATOR, REPLACEMENT, "Riley's task");
+
+            mvc.perform(as(OUTSIDER, get("/api/v1/tasks").param("view", "created").param("assigneeId", REPLACEMENT.toString())))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items", empty()));
+        }
+    }
+
     // ------------------------------------------------------------------ authentication and activity
 
     @Nested

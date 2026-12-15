@@ -1,0 +1,35 @@
+-- Personal task-list search indexes (T073, FR-009, SC-005).
+--
+-- Every list query is restricted to one participant column (assignee_id or creator_id) and ordered
+-- by (due_at is null, due_at, created_at, id); see TaskSearchRepository. These indexes match that
+-- order, so the first page and keyset continuations read only the rows of one page instead of
+-- sorting the participant's whole partition. The V1 (participant, status, due_at, ...) indexes
+-- stay: they serve status-filtered lists.
+--
+-- Measurements (2026-12-15): tests/performance/fixtures/seed-sc005.sh (50 users x 1,000
+-- accessible tasks, 25,000 rows, 20% undated) on PostgreSQL 17.11, after VACUUM ANALYZE, using
+-- EXPLAIN (ANALYZE, BUFFERS). Execution times in ms for one user:
+--
+--   query                                        V1 only   + these indexes   + pg_trgm GIN instead
+--   Q1 assigned, default order, first page        0.507        0.075             0.487
+--   Q2 created, dueDesc, first page               0.220        0.225             0.227
+--   Q3 assigned, keyset page after a dated row    0.175        0.240             0.156
+--   Q4 broad text (title/description ilike)       0.329        0.364             0.278
+--   Q5 rare text (no matches)                     0.262        0.280             0.183
+--   Q6 status + priority + date range             0.053        0.055             0.052
+--   Q7 created, noDeadline                        0.078        0.029             0.088
+--
+-- Q1 is the request every open list repeats on its 10-second poll, and it improves about 7x (an
+-- ordered index scan of 26 rows replaces a bitmap scan of 500 rows plus a top-N sort). Q2 keeps
+-- its sort because the descending deadline is mixed with ascending tie breaks; 500 rows sort in
+-- under 0.25 ms. Every measured query stays more than three orders of magnitude inside the
+-- SC-005 two-second budget.
+--
+-- pg_trgm was measured and not selected: the participant predicate already narrows a search to at
+-- most 1,000 rows, so a trigram GIN index on title and description saved under 0.1 ms while
+-- adding 4.2 MB (80% of the 5.3 MB table) of write-amplified index and an extension that the
+-- unprivileged task_owner cannot install. Revisit if a list ever spans more than one
+-- participant's tasks.
+
+create index task_assignee_due_order_idx on task.task (assignee_id, (due_at is null), due_at, created_at, id);
+create index task_creator_due_order_idx on task.task (creator_id, (due_at is null), due_at, created_at, id);

@@ -39,6 +39,11 @@ public class DirectoryRepository {
         this.defaultZone = ZoneId.of(defaultZone);
     }
 
+    /** The configured fallback zone ({@code tasks.default-time-zone}). */
+    public ZoneId defaultZone() {
+        return defaultZone;
+    }
+
     /** The user's directory entry, active or not; empty when the user is unknown. */
     public Optional<DirectoryEntry> find(UUID userId) {
         try {
