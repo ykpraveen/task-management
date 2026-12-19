@@ -1,5 +1,6 @@
 package com.example.tasks.service;
 
+import com.example.tasks.delivery.TaskOutboxService;
 import com.example.tasks.directory.DirectoryRepository;
 import com.example.tasks.directory.DirectoryRepository.DirectoryEntry;
 import com.example.tasks.domain.ActivityEvent;
@@ -31,8 +32,8 @@ import org.springframework.transaction.annotation.Transactional;
  * Task lifecycle rules (data-model.md, State and transaction rules; FR-003, FR-011, FR-024,
  * FR-025). Every mutation locks the task, then checks in this order: access (outsiders get 404),
  * the actor's role (403), the expected version (409), the input (422) and the current state (403).
- * A successful mutation advances the version by one and appends history in the same transaction;
- * a rejected one changes nothing.
+ * A successful mutation advances the version by one and appends history and its outbox envelope
+ * (T089) in the same transaction; a rejected one changes nothing.
  */
 @Service
 @Transactional
@@ -43,15 +44,17 @@ public class TaskService {
     private final ActivityEventRepository activity;
     private final DirectoryRepository directory;
     private final DeadlineService deadlines;
+    private final TaskOutboxService outbox;
     private final Clock clock;
 
     public TaskService(TaskRepository tasks, DeadlineRequestRepository requests, ActivityEventRepository activity,
-            DirectoryRepository directory, DeadlineService deadlines, Clock clock) {
+            DirectoryRepository directory, DeadlineService deadlines, TaskOutboxService outbox, Clock clock) {
         this.tasks = tasks;
         this.requests = requests;
         this.activity = activity;
         this.directory = directory;
         this.deadlines = deadlines;
+        this.outbox = outbox;
         this.clock = clock;
     }
 
@@ -80,6 +83,7 @@ public class TaskService {
         changes.put("assignee_id", new Change(null, task.assigneeId().toString()));
         putDeadline(changes, null, deadline);
         activity.append(ActivityEvent.of(task.id(), actor, ActivityEvent.TASK_CREATED, now, changes));
+        outbox.announceTo(task, actor, TaskOutboxService.TASK_ASSIGNED, List.of(task.assigneeId()));
         return task;
     }
 
@@ -160,6 +164,12 @@ public class TaskService {
         if (reassigned) {
             activity.append(ActivityEvent.of(task.id(), actor, ActivityEvent.TASK_REASSIGNED, now,
                     Map.of("assignee_id", new Change(task.assigneeId().toString(), assignee.toString()))));
+            // The new assignee only: an old assignment event is never redirected (contracts/http-api.md).
+            outbox.announceTo(updated, actor, TaskOutboxService.TASK_REASSIGNED, List.of(assignee));
+        }
+        if (deadlineChanged) {
+            outbox.announce(updated, actor,
+                    deadline == null ? TaskOutboxService.DEADLINE_REMOVED : TaskOutboxService.DEADLINE_CHANGED);
         }
         return updated;
     }
@@ -204,6 +214,11 @@ public class TaskService {
             changes.put("completed_at", new Change(null, completedAt.toString()));
         }
         activity.append(ActivityEvent.of(task.id(), actor, ActivityEvent.STATUS_CHANGED, now, changes));
+        outbox.announce(updated, actor, switch (target) {
+            case BLOCKED -> TaskOutboxService.TASK_BLOCKED;
+            case DONE -> TaskOutboxService.TASK_COMPLETED;
+            default -> TaskOutboxService.STATUS_CHANGED;
+        });
         return updated;
     }
 
@@ -231,6 +246,7 @@ public class TaskService {
         put(changes, "completed_at", task.completedAt() == null ? null : task.completedAt().toString(), null);
         put(changes, "cancellation_reason", task.cancellationReason(), null);
         activity.append(ActivityEvent.of(task.id(), actor, ActivityEvent.TASK_REOPENED, now, changes));
+        outbox.announce(updated, actor, TaskOutboxService.TASK_REOPENED);
         return updated;
     }
 
@@ -261,6 +277,7 @@ public class TaskService {
         put(changes, "blocked_reason", task.blockedReason(), null);
         changes.put("cancellation_reason", new Change(null, cancellationReason));
         activity.append(ActivityEvent.of(task.id(), actor, ActivityEvent.TASK_CANCELLED, now, changes));
+        outbox.announce(updated, actor, TaskOutboxService.TASK_CANCELLED);
         return updated;
     }
 
@@ -279,7 +296,7 @@ public class TaskService {
     }
 
     private void supersedePending(UUID actor, Task task, String cause, Instant now) {
-        PendingRequests.supersede(requests, activity, actor, task.id(), cause, now);
+        PendingRequests.supersede(requests, activity, outbox, actor, task, cause, now);
     }
 
     private void checkAssignee(UUID assignee, List<ApiException.FieldError> errors) {

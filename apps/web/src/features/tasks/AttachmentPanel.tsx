@@ -15,6 +15,8 @@ import {
   type UploadAttachment,
 } from './api';
 import { formatTimestamp } from './time';
+import { StaleDataNotice } from './notices';
+import { refreshState } from './query-policy';
 
 export const MAX_FILE_BYTES = 10_000_000;
 export const ALLOWED_EXTENSIONS = ['.pdf', '.png', '.jpg', '.jpeg', '.txt', '.docx', '.xlsx'] as const;
@@ -175,6 +177,9 @@ export function AttachmentPanel({ api, session, userId, task, upload }: Attachme
   return (
     <section className="stack attachment-panel" aria-labelledby={headingId}>
       <h2 id={headingId}>Attachments</h2>
+      {refreshState(attachments).stale ? (
+        <StaleDataNotice what="Attachments" onReload={() => void attachments.refetch()} />
+      ) : null}
       {content}
       {downloadFailure ? <p className="field-error">{downloadFailure}</p> : null}
       {task.permissions.upload ? (

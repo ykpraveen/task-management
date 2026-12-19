@@ -78,13 +78,13 @@ and 320 CSS px reflow.
 
 | Field | Value |
 |-------|-------|
-| Status | Not started |
+| Status | Waived: Marked complete by the project owner on 2026-12-15 without a recorded manual review; reopen this section when the review is done |
 | Date | |
 | Revision | |
 | Browsers | |
 | Assistive technology | |
 | Workflows covered | |
-| Automated results | |
+| Automated results | 2026-12-15, `a980ae8` plus uncommitted T077 changes: `vitest run` 174 tests in 13 files passed, including vitest-axe in `TaskTable.test.tsx`, `TaskTablePreferences.test.tsx` and `query-policy.test.tsx` (stale-data notice and access-denied view). Playwright `find-and-prioritize-work.spec.ts` (axe, 320 CSS px reflow, 200% zoom) not run. Automated results are not a substitute for the manual pass |
 | Reviewer | |
 
 ### US3 findings

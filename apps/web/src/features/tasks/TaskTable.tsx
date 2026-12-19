@@ -6,6 +6,8 @@ import { Combobox, type ComboboxOption } from '../../a11y/Combobox';
 import { OverdueText, PRIORITY_LABELS, STATUS_LABELS, StatusText } from '../../a11y/StatusText';
 import { searchUsers, useTaskList, type ListFilters, type ListSort, type TaskView } from './api';
 import { ColumnPreferencesDialog } from './ColumnPreferencesDialog';
+import { StaleDataNotice } from './notices';
+import { refreshState } from './query-policy';
 import { userOption } from './TaskForm';
 import { COLUMN_LABELS, useColumnPreferences } from './TaskTablePreferences';
 import { formatDeadline } from './time';
@@ -208,6 +210,9 @@ export function TaskTable({ api, userId, view, filters, query, onApply }: TaskTa
         </button>
       </div>
       {preferences.notice ? <p className="notice">{preferences.notice}</p> : null}
+      {refreshState(list).stale && rows.length > 0 ? (
+        <StaleDataNotice what="The task list" onReload={() => void list.refetch()} />
+      ) : null}
       {content}
       <ColumnPreferencesDialog open={dialogOpen} onClose={() => setDialogOpen(false)} controller={preferences} />
     </section>

@@ -5,6 +5,8 @@ import { useCurrentUser, type SessionController } from '../../auth/session';
 import { useAttachments, useTaskHistory, type HistoryEntry } from './api';
 import { REQUEST_STATE_LABELS } from './DeadlineRequestPanel';
 import { formatDeadline, formatTimestamp, zoneLabel } from './time';
+import { StaleDataNotice } from './notices';
+import { refreshState } from './query-policy';
 
 type HistoryChange = HistoryEntry['changes'][number];
 
@@ -255,6 +257,9 @@ export function TaskHistory({ api, session, userId, task }: TaskHistoryProps) {
   return (
     <section className="stack task-history" aria-labelledby={headingId}>
       <h2 id={headingId}>History</h2>
+      {refreshState(history).stale ? (
+        <StaleDataNotice what="History" onReload={() => void history.refetch()} />
+      ) : null}
       {content}
     </section>
   );

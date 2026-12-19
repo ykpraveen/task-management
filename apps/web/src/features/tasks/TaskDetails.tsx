@@ -6,7 +6,6 @@ import { useAnnouncer } from '../../a11y/LiveRegion';
 import { OverdueText, PRIORITY_LABELS, STATUS_LABELS, StatusText } from '../../a11y/StatusText';
 import { useCurrentUser, type SessionController } from '../../auth/session';
 import {
-  ApiError,
   applyTaskUpdate,
   mutationHeaders,
   problemCode,
@@ -18,7 +17,8 @@ import {
 import { AttachmentPanel } from './AttachmentPanel';
 import { CommentThread } from './CommentThread';
 import { DeadlineRequestPanel, REASON_MAX } from './DeadlineRequestPanel';
-import { CONFLICT_MESSAGE, ConflictNotice, PastDeadlineDialog, failureMessage } from './notices';
+import { CONFLICT_MESSAGE, ConflictNotice, PastDeadlineDialog, StaleDataNotice, failureMessage } from './notices';
+import { refreshState, useAccessDeniedFocus } from './query-policy';
 import { TaskForm } from './TaskForm';
 import { TaskHistory } from './TaskHistory';
 import { formatDeadline, formatTimestamp } from './time';
@@ -75,7 +75,10 @@ export function TaskDetails({ api, session, taskId }: TaskDetailsProps) {
 
 function TaskLoader({ api, session, userId, taskId }: TaskDetailsProps & { userId: string }) {
   const query = useTask(api, userId, taskId);
+  const { denied, stale } = refreshState(query);
 
+  // Checked first: a denied refresh replaces content that was shown before (FR-026).
+  if (denied) return <TaskNotAvailable userId={userId} taskId={taskId} />;
   if (query.isPending) {
     return (
       <>
@@ -84,15 +87,8 @@ function TaskLoader({ api, session, userId, taskId }: TaskDetailsProps & { userI
       </>
     );
   }
-  if (query.isError) {
-    const status = query.error instanceof ApiError ? query.error.status : 0;
-    // Outsiders get 404 for tasks that exist; say the same thing for both.
-    return status === 404 || status === 403 ? (
-      <>
-        <h1>Task not available</h1>
-        <p>The task does not exist or you do not have access to it.</p>
-      </>
-    ) : (
+  if (query.data === undefined) {
+    return (
       <>
         <h1>Task</h1>
         <p>The task could not be loaded.</p>
@@ -102,14 +98,34 @@ function TaskLoader({ api, session, userId, taskId }: TaskDetailsProps & { userI
       </>
     );
   }
+  // A failed background refresh keeps the task (and any unsaved input) on screen.
   return (
-    <TaskDetailsView
-      api={api}
-      session={session}
-      userId={userId}
-      task={query.data}
-      reload={async () => void (await query.refetch())}
-    />
+    <>
+      {stale ? <StaleDataNotice what="The task" onReload={() => void query.refetch()} /> : null}
+      <TaskDetailsView
+        api={api}
+        session={session}
+        userId={userId}
+        task={query.data}
+        reload={async () => void (await query.refetch())}
+      />
+    </>
+  );
+}
+
+/**
+ * Outsiders get 404 for tasks that exist, so the same text covers "never existed" and "access
+ * removed". Cached content for the task is cleared and focus moves to the heading.
+ */
+function TaskNotAvailable({ userId, taskId }: { userId: string; taskId: string }) {
+  const heading = useAccessDeniedFocus<HTMLHeadingElement>(useQueryClient(), userId, taskId);
+  return (
+    <>
+      <h1 ref={heading} tabIndex={-1}>
+        Task not available
+      </h1>
+      <p>The task does not exist or you do not have access to it.</p>
+    </>
   );
 }
 

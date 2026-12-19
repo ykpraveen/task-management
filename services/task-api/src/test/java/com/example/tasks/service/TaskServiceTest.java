@@ -6,6 +6,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.example.tasks.delivery.DeliveryStore;
+import com.example.tasks.delivery.OutboxRecord;
+import com.example.tasks.delivery.TaskOutboxService;
 import com.example.tasks.directory.DirectoryRepository;
 import com.example.tasks.directory.DirectoryRepository.DirectoryEntry;
 import com.example.tasks.domain.ActivityEvent;
@@ -83,6 +86,7 @@ class TaskServiceTest {
     InMemoryActivity activity;
     DirectoryRepository directory;
     DeadlineService deadlines;
+    List<OutboxRecord> envelopes;
     TaskService service;
     DeadlineRequestService requestService;
 
@@ -101,8 +105,17 @@ class TaskServiceTest {
         user(INACTIVE, false, BERLIN);
 
         deadlines = new DeadlineService(clock);
-        service = new TaskService(tasks, requests, activity, directory, deadlines, clock);
-        requestService = new DeadlineRequestService(tasks, requests, activity, directory, deadlines, clock);
+        envelopes = new ArrayList<>();
+        DeliveryStore store = mock(DeliveryStore.class);
+        AtomicLong eventIds = new AtomicLong(9_007_199_254_740_990L);
+        when(store.insert(any())).thenAnswer(call -> {
+            OutboxRecord stored = call.<OutboxRecord>getArgument(0).withEventId(eventIds.incrementAndGet());
+            envelopes.add(stored);
+            return stored;
+        });
+        TaskOutboxService outbox = new TaskOutboxService(store, tasks, directory, clock);
+        service = new TaskService(tasks, requests, activity, directory, deadlines, outbox, clock);
+        requestService = new DeadlineRequestService(tasks, requests, activity, directory, deadlines, outbox, clock);
     }
 
     // ------------------------------------------------------------------ creation
@@ -907,6 +920,135 @@ class TaskServiceTest {
     void user(UUID id, boolean active, ZoneId zone) {
         when(directory.find(id)).thenReturn(Optional.of(
                 new DirectoryEntry(id, "User " + id.toString().substring(32), id + "@demo.invalid", active, zone)));
+    }
+
+    // ------------------------------------------------------------------ outbox envelopes (T089)
+
+    @Nested
+    class OutboxEnvelopes {
+
+        List<String> types() {
+            return envelopes.stream().map(OutboxRecord::eventType).toList();
+        }
+
+        OutboxRecord last() {
+            return envelopes.getLast();
+        }
+
+        @Test
+        void creationAnnouncesTheAssignmentToTheAssigneeOnly() {
+            Task task = service.create(CREATOR, create("Assigned", ASSIGNEE));
+
+            assertThat(envelopes).singleElement().satisfies(e -> {
+                assertThat(e.taskId()).isEqualTo(task.id());
+                assertThat(e.eventType()).isEqualTo(TaskOutboxService.TASK_ASSIGNED);
+                assertThat(e.actorId()).isEqualTo(CREATOR);
+                assertThat(e.recipientIds()).containsExactly(ASSIGNEE);
+                assertThat(e.schemaVersion()).isEqualTo(1);
+                assertThat(e.reminder()).isNull();
+                assertThat(e.toString()).doesNotContain("Assigned");
+            });
+        }
+
+        @Test
+        void selfAssignmentWritesNoEnvelope() {
+            service.create(CREATOR, create("Mine", CREATOR));
+            assertThat(envelopes).isEmpty();
+        }
+
+        @Test
+        void statusChangesGoToTheOtherParticipantWithDistinctTypes() {
+            Task task = service.create(CREATOR, create("Work", ASSIGNEE));
+            task = service.changeStatus(ASSIGNEE, task.id(), task.version(), TaskStatus.BLOCKED, "Waiting on legal");
+            assertThat(last().eventType()).isEqualTo(TaskOutboxService.TASK_BLOCKED);
+            assertThat(last().recipientIds()).containsExactly(CREATOR);
+            assertThat(last().toString()).doesNotContain("Waiting on legal");
+
+            task = service.changeStatus(CREATOR, task.id(), task.version(), TaskStatus.IN_PROGRESS, null);
+            assertThat(last().eventType()).isEqualTo(TaskOutboxService.STATUS_CHANGED);
+            assertThat(last().recipientIds()).containsExactly(ASSIGNEE);
+
+            task = service.changeStatus(ASSIGNEE, task.id(), task.version(), TaskStatus.DONE, null);
+            assertThat(last().eventType()).isEqualTo(TaskOutboxService.TASK_COMPLETED);
+            task = service.reopen(CREATOR, task.id(), task.version(), true);
+            assertThat(last().eventType()).isEqualTo(TaskOutboxService.TASK_REOPENED);
+            assertThat(last().recipientIds()).containsExactly(ASSIGNEE);
+            service.cancel(CREATOR, task.id(), task.version(), "Not needed");
+            assertThat(last().eventType()).isEqualTo(TaskOutboxService.TASK_CANCELLED);
+            assertThat(last().toString()).doesNotContain("Not needed");
+        }
+
+        @Test
+        void reassignmentTargetsOnlyTheNewAssignee() {
+            Task task = service.create(CREATOR, create("Moving", ASSIGNEE));
+            envelopes.clear();
+
+            service.edit(CREATOR, task.id(), task.version(), EditTask.none().withAssignee(REPLACEMENT));
+
+            assertThat(envelopes).singleElement().satisfies(e -> {
+                assertThat(e.eventType()).isEqualTo(TaskOutboxService.TASK_REASSIGNED);
+                assertThat(e.recipientIds()).containsExactly(REPLACEMENT);
+            });
+        }
+
+        @Test
+        void textOnlyEditsAreHistoryWithoutNotification() {
+            Task task = service.create(CREATOR, create("Before", ASSIGNEE));
+            envelopes.clear();
+
+            service.edit(CREATOR, task.id(), task.version(), EditTask.none().withTitle("After"));
+
+            assertThat(envelopes).isEmpty();
+        }
+
+        @Test
+        void deadlineRequestsNotifyTheCounterpart() {
+            Task task = service.create(CREATOR, dated("Requested", ASSIGNEE, "2026-12-10"));
+            envelopes.clear();
+
+            DeadlineRequest pending = submit(task, "2026-12-20");
+            assertThat(last().eventType()).isEqualTo(TaskOutboxService.REQUEST_SUBMITTED);
+            assertThat(last().recipientIds()).containsExactly(CREATOR);
+
+            requestService.decline(CREATOR, task.id(), pending.id(), current(task).version());
+            assertThat(last().eventType()).isEqualTo(TaskOutboxService.REQUEST_DECLINED);
+            assertThat(last().recipientIds()).containsExactly(ASSIGNEE);
+
+            DeadlineRequest again = submit(current(task), "2026-12-21");
+            requestService.withdraw(ASSIGNEE, task.id(), again.id(), current(task).version());
+            assertThat(last().eventType()).isEqualTo(TaskOutboxService.REQUEST_WITHDRAWN);
+            assertThat(last().recipientIds()).containsExactly(CREATOR);
+
+            DeadlineRequest third = submit(current(task), "2026-12-22");
+            requestService.approve(CREATOR, task.id(), third.id(), current(task).version(), false);
+            assertThat(last().eventType()).isEqualTo(TaskOutboxService.REQUEST_APPROVED);
+            assertThat(last().recipientIds()).containsExactly(ASSIGNEE);
+            assertThat(envelopes).allSatisfy(e -> assertThat(e.toString()).doesNotContain("Supplier").doesNotContain("reason"));
+        }
+
+        @Test
+        void supersessionTellsTheRequesterAndTheDeadlineChangeTellsTheAssignee() {
+            Task task = service.create(CREATOR, dated("Requested", ASSIGNEE, "2026-12-10"));
+            submit(task, "2026-12-20");
+            envelopes.clear();
+
+            service.edit(CREATOR, task.id(), current(task).version(), EditTask.none()
+                    .withDeadline(new DeadlinePatch.Set("2026-12-15", "Europe/Berlin")));
+
+            assertThat(types()).containsExactly(TaskOutboxService.REQUEST_SUPERSEDED, TaskOutboxService.DEADLINE_CHANGED);
+            assertThat(envelopes).allSatisfy(e -> assertThat(e.recipientIds()).containsExactly(ASSIGNEE));
+        }
+
+        @Test
+        void aRejectedMutationWritesNoEnvelope() {
+            Task task = service.create(CREATOR, create("Stale", ASSIGNEE));
+            envelopes.clear();
+
+            assertProblem(() -> service.changeStatus(ASSIGNEE, task.id(), task.version() + 5, TaskStatus.DONE, null),
+                    ProblemCode.STALE_VERSION);
+
+            assertThat(envelopes).isEmpty();
+        }
     }
 
     static CreateTask create(String title, UUID assignee) {

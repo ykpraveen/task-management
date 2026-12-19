@@ -1,4 +1,5 @@
-import { useId } from 'react';
+import { useEffect, useId } from 'react';
+import { useAnnouncer } from '../../a11y/LiveRegion';
 import { Dialog } from '../../a11y/Dialog';
 import { problemCode } from './api';
 
@@ -76,5 +77,34 @@ export function PastDeadlineDialog({ open, onConfirm, onClose, closeLabel, onDec
         </button>
       </div>
     </Dialog>
+  );
+}
+
+export const STALE_MESSAGE = 'This information may be out of date';
+
+/**
+ * Persistent, focusable notice shown while a refresh has failed but earlier data is still on
+ * screen (FR-026, contracts/ui-accessibility.md "stale-data notice"). The data stays visible,
+ * so unsaved input is kept. Announces once per failure (not per poll), politely, and never
+ * moves focus; the notice disappears on its own once a refresh succeeds.
+ */
+export function StaleDataNotice({ what, onReload }: { what: string; onReload: () => void }) {
+  const titleId = useId();
+  const { announce } = useAnnouncer();
+  useEffect(() => {
+    announce(`${STALE_MESSAGE}. ${what} could not be refreshed.`);
+  }, [announce, what]);
+  return (
+    <div className="notice stale-notice" role="region" aria-labelledby={titleId} tabIndex={-1}>
+      <p id={titleId}>
+        <strong>{STALE_MESSAGE}</strong>
+      </p>
+      <p>{what} could not be refreshed. What you see is from the last successful update.</p>
+      <div className="actions">
+        <button type="button" onClick={onReload}>
+          Reload
+        </button>
+      </div>
+    </div>
   );
 }

@@ -73,21 +73,27 @@ A case without evidence is incomplete, not passed.
 
 | Field | Value |
 |-------|-------|
-| Status | Not started |
-| Date | |
-| Revision | |
+| Status | Passed with registered findings |
+| Date | 2026-12-15 |
+| Revision | `a980ae8` plus the uncommitted T077 query-policy changes in the same working tree; no images built or scanned for this review |
 | Trust boundaries | Browser→edge/gateway, browser storage, logging |
-| Reviewer | |
+| Reviewer | Claude (AI coding assistant), at the project owner's request: source and configuration inspection plus automated tests; no manual probes against a running stack |
+
+Automated evidence run for this review: `TaskListQueryTest` (12 tests), `TaskSearchRepositoryTest`
+(24) and `TaskApiIntegrationTest` (45) passed under `./mvnw -pl services/task-api verify` on
+2026-12-15; the web unit suites (`vitest run`, 174 tests across 13 files) passed. The
+Playwright suite `tests/e2e/find-and-prioritize-work.spec.ts` was not run (it needs the full
+Compose stack).
 
 ### US3 abuse cases
 
 | Abuse case | Evidence (test or manual probe) | Result | Finding IDs |
 |------------|---------------------------------|--------|-------------|
-| Tampered or replayed cursors | | | |
-| Contradictory or injected URL parameters | | | |
-| Copied URLs opened by another account | | | |
-| Search queries kept out of logs | | | |
-| Browser storage holds only column preferences | | | |
+| Tampered or replayed cursors | `TaskListQueryTest.rejectsTamperedCursors`, `cursorIsBoundToEverySearchCondition`, `cursorRoundTripsUnderTheSameSearch`; `TaskApiIntegrationTest.filtersAreAndCombinedAndPagesFollowBoundCursors`; `TaskSearchRepositoryTest.filtersAndCursorsCombine`, `eachViewHoldsOnlyTheViewersOwnTasks`. Source: `TaskListQuery.position` rejects malformed, negative-ID and wrong-scope cursors with 422 `INVALID_CURSOR`; a cursor is only a keyset position, and the query always restricts rows to the caller's participation | Passed: a forged or replayed cursor can at most skip or repeat rows the caller can already read; cursors carry no authority. Cursors are not keyed, so they reveal (directory) or allow guessing (task list) the search text they were issued for | SEC-001 |
+| Contradictory or injected URL parameters | Server: `TaskListQueryTest.rejectsMalformedValues`, `noDeadlineExcludesADateRange`, `rejectsUnknownAndRepeatedParameters`, `enforcesTheLimitBounds`; `TaskSearchRepositoryTest.noDeadlineCannotBeCombinedWithADateRange`, `likeWildcardsInTheSearchTextAreLiteral`. Client: `TaskListSearch.test.tsx` "applies validated URL filters…", the `it.each` invalid/contradictory parameter cases, "drops free text and cursors found in an opened URL and never sends them". Source: allowlisted parameter set in `TaskListQuery.PARAMETERS`; SQL uses bound parameters only | Passed: unknown, repeated, malformed and contradictory parameters are rejected with field errors (server) or a visible error (client); `%`/`_` in search text are literal | |
+| Copied URLs opened by another account | `TaskApiIntegrationTest.participantListsShowOnlyTheirOwnTasks`, `outsidersGet404ForEveryTaskOperation`, `guessedNeighbouringIdsBehaveExactlyLikeInaccessibleOnes`; `TaskSearchRepositoryTest.filtersNeverWidenTheView`; `TaskListSearch.test.tsx` "clears search, URL filters and cached lists when another account signs in". URLs hold only view, status, priority, assignee, dates, no-deadline and sort (`task-list-route.tsx` `URL_KEYS`) | Passed: a copied list URL re-runs the filters against the opener's own participation; a copied task URL answers 404 to non-participants. The e2e case "switching accounts clears search, filters and the previous account's results" exists but was not run | |
+| Search queries kept out of logs | Config inspection: edge `log_format edge_redacted` logs `$uri` (no query string) in `infra/edge/default.conf`; gateway `AccessLogFilter` logs the path only and Spring Cloud Gateway/Netty loggers are at `warn` (`services/gateway/src/main/resources/application.yml`); task API and notifications `RequestIdFilter` log `getRequestURI()` (no query string), `org.springframework.web`/`jdbc` at `warn`; Envoy logs `%PATH(WQ:ORIG)%` (without query). Validation errors return codes and fixed messages, never the rejected value. Free text never enters the browser URL (`TaskListSearch.test.tsx` "sends free text to the API but keeps it out of the URL") | Passed for application and proxy logs. PostgreSQL server statement-logging settings of the pinned Supabase image were not verified on a running database | SEC-002 |
+| Browser storage holds only column preferences | `TaskTablePreferences.test.tsx` "hides a column and saves only allowlisted IDs, order and visibility, by keyboard", "isolates users, list types and browsers"; source search: the only `localStorage` use is `TaskTablePreferences.ts`; the Query cache has no persister (`query-policy.ts`, T077) and is cleared per task on 404/403 (`query-policy.test.tsx`). `sessionStorage` holds the Supabase Auth session by design (`auth/supabase.ts`: tab-scoped, never `localStorage`) | Passed: no task rows, search text, cursors or drafts are written to browser storage; the tab-scoped auth session is the documented exception, not task data | |
 
 ## US4 checkpoint: Stay informed without chasing updates (T101)
 

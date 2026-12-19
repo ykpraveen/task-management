@@ -13,8 +13,9 @@ import {
   useIdempotencyKeys,
   type Comment,
 } from './api';
-import { failureMessage } from './notices';
 import { formatTimestamp } from './time';
+import { StaleDataNotice, failureMessage } from './notices';
+import { refreshState } from './query-policy';
 
 /** Characters (code points), as the server counts them. */
 export const COMMENT_MAX = 10_000;
@@ -103,6 +104,9 @@ export function CommentThread({ api, session, userId, task }: CommentThreadProps
   return (
     <section className="stack comment-thread" aria-labelledby={headingId}>
       <h2 id={headingId}>Comments</h2>
+      {refreshState(comments).stale ? (
+        <StaleDataNotice what="Comments" onReload={() => void comments.refetch()} />
+      ) : null}
       {content}
       {task.permissions.comment ? <CommentComposer api={api} userId={userId} task={task} /> : null}
     </section>

@@ -12,7 +12,7 @@
  *   are required when ready and may be null while staging/failed; index (task_id, created_at, id).
  * - task.activity_event accepts the types comment_added and attachment_added; comment_id and attachment_id
  *   gain foreign keys.
- * - task.task_outbox, minimal until T087 extends it: event_id bigint identity, task_id, event_type,
+ * - task.task_outbox (V2, extended by V4 in T087; task creation also writes its own task_assigned row): event_id bigint identity, task_id, event_type,
  *   schema_version (1), actor_id uuid, recipient_ids uuid[], created_at, available_at, state (default
  *   'pending'), attempt_count (default 0). Rows hold no comment text, filename or object key.
  * - A comment's row, its history event, its outbox event and its Idempotency-Key receipt commit in one
@@ -272,7 +272,7 @@ class TaskContentIntegrationTest {
 
             assertThat(count("select count(*) from task.comment where task_id = ?", id)).isEqualTo(1);
             assertThat(count("select count(*) from task.activity_event where task_id = ? and type = 'comment_added'", id)).isEqualTo(1);
-            assertThat(count("select count(*) from task.task_outbox where task_id = ?", id)).isEqualTo(1);
+            assertThat(count("select count(*) from task.task_outbox where task_id = ? and event_type = 'comment_added'", id)).isEqualTo(1);
         }
 
         @Test
@@ -391,7 +391,7 @@ class TaskContentIntegrationTest {
             assertThat(count("select count(*) from task.attachment where task_id = ?", id)).isEqualTo(1);
             assertThat(count("select count(*) from task.activity_event where task_id = ? and type = 'attachment_added'", id))
                     .isEqualTo(1);
-            assertThat(count("select count(*) from task.task_outbox where task_id = ?", id)).isEqualTo(1);
+            assertThat(count("select count(*) from task.task_outbox where task_id = ? and event_type = 'attachment_added'", id)).isEqualTo(1);
             assertThat(STORAGE.objects).hasSize(1);
         }
 
@@ -410,7 +410,7 @@ class TaskContentIntegrationTest {
                     413, "PAYLOAD_TOO_LARGE");
 
             assertThat(count("select count(*) from task.attachment where task_id = ? and state = 'ready'", id)).isZero();
-            assertThat(count("select count(*) from task.task_outbox where task_id = ?", id)).isZero();
+            assertThat(count("select count(*) from task.task_outbox where task_id = ? and event_type = 'attachment_added'", id)).isZero();
             assertThat(STORAGE.objects).as("staged objects of rejected files are deleted").isEmpty();
         }
 

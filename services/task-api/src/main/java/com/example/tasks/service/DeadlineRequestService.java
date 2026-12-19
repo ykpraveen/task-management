@@ -1,5 +1,6 @@
 package com.example.tasks.service;
 
+import com.example.tasks.delivery.TaskOutboxService;
 import com.example.tasks.directory.DirectoryRepository;
 import com.example.tasks.directory.DirectoryRepository.DirectoryEntry;
 import com.example.tasks.domain.ActivityEvent;
@@ -40,15 +41,17 @@ public class DeadlineRequestService {
     private final ActivityEventRepository activity;
     private final DirectoryRepository directory;
     private final DeadlineService deadlines;
+    private final TaskOutboxService outbox;
     private final Clock clock;
 
     public DeadlineRequestService(TaskRepository tasks, DeadlineRequestRepository requests, ActivityEventRepository activity,
-            DirectoryRepository directory, DeadlineService deadlines, Clock clock) {
+            DirectoryRepository directory, DeadlineService deadlines, TaskOutboxService outbox, Clock clock) {
         this.tasks = tasks;
         this.requests = requests;
         this.activity = activity;
         this.directory = directory;
         this.deadlines = deadlines;
+        this.outbox = outbox;
         this.clock = clock;
     }
 
@@ -102,6 +105,7 @@ public class DeadlineRequestService {
         changes.put("proposed_time_zone", new Change(null, proposed.timeZone().getId()));
         changes.put("reason", new Change(null, validReason));
         activity.append(ActivityEvent.of(task.id(), actor, ActivityEvent.REQUEST_SUBMITTED, now, changes).forRequest(request.id()));
+        outbox.announceTo(task, actor, TaskOutboxService.REQUEST_SUBMITTED, List.of(task.creatorId()));
         return request;
     }
 
@@ -120,6 +124,7 @@ public class DeadlineRequestService {
         Map<String, Change> changes = stateChange(DeadlineRequestState.APPROVED);
         TaskService.putDeadline(changes, task.deadline(), pending.proposed());
         activity.append(ActivityEvent.of(task.id(), actor, ActivityEvent.REQUEST_APPROVED, now, changes).forRequest(approved.id()));
+        outbox.announceTo(task, actor, TaskOutboxService.REQUEST_APPROVED, List.of(pending.requesterId()));
         return approved;
     }
 
@@ -148,6 +153,10 @@ public class DeadlineRequestService {
         tasks.update(decision.task().nextVersion(now));
         activity.append(ActivityEvent.of(decision.task().id(), actor, eventType, now, stateChange(state))
                 .forRequest(resolved.id()));
+        // A decline tells the requester; a withdrawal tells the creator.
+        UUID recipient = state == DeadlineRequestState.WITHDRAWN ? decision.task().creatorId() : resolved.requesterId();
+        outbox.announceTo(decision.task(), actor, state == DeadlineRequestState.WITHDRAWN
+                ? TaskOutboxService.REQUEST_WITHDRAWN : TaskOutboxService.REQUEST_DECLINED, List.of(recipient));
         return resolved;
     }
 

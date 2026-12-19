@@ -91,12 +91,6 @@ export function useViewerId(session: SessionController): string | null {
   return user !== null && user.id === owner ? user.id : null;
 }
 
-/** Retry a failed read once, but not when the server answered with a client error. */
-function retryRead(failureCount: number, error: unknown): boolean {
-  if (error instanceof ApiError && error.status < 500) return false;
-  return failureCount < 1;
-}
-
 function nextCursor(lastPage: { nextCursor: string | null }, allPages: unknown[]): string | undefined {
   return allPages.length < MAX_PAGES ? (lastPage.nextCursor ?? undefined) : undefined;
 }
@@ -106,7 +100,6 @@ export function useTask(api: ApiClients, userId: string, taskId: string) {
     queryKey: taskKeys.detail(userId, taskId),
     queryFn: async ({ signal }) =>
       unwrap(await api.tasks.GET('/tasks/{id}', { params: { path: { id: taskId } }, signal })),
-    retry: retryRead,
   });
 }
 
@@ -166,7 +159,6 @@ export function useTaskList(
       ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: nextCursor,
-    retry: retryRead,
   });
 }
 
@@ -184,7 +176,6 @@ export function useTaskHistory(api: ApiClients, userId: string, taskId: string) 
       ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: nextCursor,
-    retry: retryRead,
   });
 }
 
@@ -202,7 +193,6 @@ export function useComments(api: ApiClients, userId: string, taskId: string) {
       ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: nextCursor,
-    retry: retryRead,
   });
 }
 
@@ -221,7 +211,6 @@ export function useAttachments(api: ApiClients, userId: string, taskId: string) 
       ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: nextCursor,
-    retry: retryRead,
   });
 }
 
@@ -340,7 +329,6 @@ export function useDeadlineRequests(api: ApiClients, userId: string, taskId: str
           }),
         ),
       ).items,
-    retry: retryRead,
   });
 }
 

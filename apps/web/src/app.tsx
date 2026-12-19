@@ -1,5 +1,5 @@
 import { tryParseId, type ApiClients } from '@task-management/api-client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import {
   Link,
   Outlet,
@@ -23,31 +23,13 @@ import { TaskDetails } from './features/tasks/TaskDetails';
 import { TaskForm } from './features/tasks/TaskForm';
 import { TaskListPage, homeBeforeLoad, validateHomeSearch } from './features/tasks/task-list-route';
 
+/** The query policy (polling, refetch, retries, access-denied clearing) lives with the task feature. */
+export { createQueryClient } from './features/tasks/query-policy';
+
 export interface RouterContext {
   queryClient: QueryClient;
   session: SessionController;
   api: ApiClients;
-}
-
-/**
- * Memory-only server cache (no persistence, no offline mutation queue). Active queries poll
- * every 10 seconds and refetch on focus and reconnect; mutations are never retried
- * automatically, so an ambiguous mutation is not replayed behind the user's back.
- */
-export function createQueryClient(): QueryClient {
-  return new QueryClient({
-    defaultOptions: {
-      queries: {
-        refetchInterval: 10_000,
-        refetchOnWindowFocus: true,
-        refetchOnReconnect: true,
-        retry: 1,
-      },
-      mutations: {
-        retry: 0,
-      },
-    },
-  });
 }
 
 /**

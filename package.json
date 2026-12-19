@@ -19,7 +19,9 @@
     "test:e2e:chromium": "playwright test --config tests/e2e/playwright.config.ts --project chromium",
     "test:e2e:firefox": "playwright test --config tests/e2e/playwright.config.ts --project firefox",
     "test:e2e:webkit": "playwright test --config tests/e2e/playwright.config.ts --project webkit",
-    "test:contract": "playwright test --config tests/contract/playwright.config.ts"
+    "test:contract": "playwright test --config tests/contract/playwright.config.ts",
+    "test:contract:stack": "STACK_CONTROL=1 playwright test --config tests/contract/playwright.config.ts --grep @stack",
+    "test:e2e:recovery": "STACK_CONTROL=1 playwright test --config tests/e2e/playwright.config.ts --grep @stack --workers=1"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
