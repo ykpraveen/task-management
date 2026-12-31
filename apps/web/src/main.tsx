@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { App, createAppRouter, createQueryClient } from './app';
 import { SessionController } from './auth/session';
 import { createSupabase, loadRuntimeConfig } from './auth/supabase';
+import { startInboxRealtime } from './features/notifications/realtime';
 import './styles/tokens.css';
 import './styles/app.css';
 
@@ -16,6 +17,9 @@ const queryClient = createQueryClient();
 const supabase = createSupabase(await loadRuntimeConfig());
 const session = new SessionController(supabase, queryClient);
 await session.init();
+// Join the private inbox channel before the first render, so the first inbox fetch never
+// races ahead of the subscription (SUBSCRIBED reloads the inbox).
+startInboxRealtime({ transport: supabase, session, queryClient });
 const api = createApiClients({
   getAccessToken: () => session.accessToken(),
   onUnauthenticated: () => session.handleUnauthenticated(),

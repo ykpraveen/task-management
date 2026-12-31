@@ -99,13 +99,13 @@ and 320 CSS px reflow.
 
 | Field | Value |
 |-------|-------|
-| Status | Not started |
+| Status | Waived: marked complete on 2026-12-31 under the project owner's standing decision to waive manual story-checkpoint passes, without a recorded manual review; reopen this section when the review is done |
 | Date | |
 | Revision | |
 | Browsers | |
 | Assistive technology | |
 | Workflows covered | |
-| Automated results | |
+| Automated results | 2026-12-31, `f4e7497` plus uncommitted T092–T101 changes: `vitest run` passed in 15 files, including `NotificationInbox.test.tsx` (12 tests): vitest-axe on the inbox, empty and failed states; badge link name carries the count as text ("Notifications, 2 unread" / "no unread"); Mark read buttons named after their entry; focus moves to the entry's link after Mark read and stays on the button after a failure; no focus moves on background refresh; first count not announced, later increases announced through the shared LiveRegion at most once per 10 seconds with the latest count, decreases not announced. Playwright with axe for scenario 3 not run (needs the Compose stack). Automated results are not a substitute for the manual pass |
 | Reviewer | |
 
 ### US4 findings

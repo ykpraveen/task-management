@@ -19,6 +19,7 @@ import { RouteFocus } from './a11y/RouteFocus';
 import { ProfileSettings, TimeZoneOffer } from './auth/ProfileSettings';
 import { SignIn } from './auth/SignIn';
 import { SIGN_IN_PATH, requireSession, safeRedirectTarget, useCurrentUser, type SessionController } from './auth/session';
+import { NotificationBadge, NotificationInbox } from './features/notifications/NotificationInbox';
 import { TaskDetails } from './features/tasks/TaskDetails';
 import { TaskForm } from './features/tasks/TaskForm';
 import { TaskListPage, homeBeforeLoad, validateHomeSearch } from './features/tasks/task-list-route';
@@ -53,7 +54,7 @@ function SessionTeardownRedirect() {
 }
 
 function RootLayout() {
-  const { session } = useRouteContext({ from: '__root__' });
+  const { session, api } = useRouteContext({ from: '__root__' });
   const user = useCurrentUser(session);
   return (
     <>
@@ -70,6 +71,9 @@ function RootLayout() {
                   <Link to="/" activeProps={{ 'aria-current': 'page' }} activeOptions={{ exact: true }}>
                     My tasks
                   </Link>
+                </li>
+                <li>
+                  <NotificationBadge key={user.id} api={api} userId={user.id} />
                 </li>
                 <li>
                   <Link to="/profile" activeProps={{ 'aria-current': 'page' }}>
@@ -223,9 +227,22 @@ const profileRoute = createRoute({
   staticData: { title: 'Profile settings' },
 });
 
+function NotificationsPage() {
+  const { api, session } = notificationsRoute.useRouteContext();
+  const user = useCurrentUser(session);
+  return <NotificationInbox key={user?.id ?? 'signed-out'} api={api} session={session} />;
+}
+
+const notificationsRoute = createRoute({
+  getParentRoute: () => authenticatedRoute,
+  path: '/notifications',
+  component: NotificationsPage,
+  staticData: { title: 'Notifications' },
+});
+
 const routeTree = rootRoute.addChildren([
   signInRoute,
-  authenticatedRoute.addChildren([homeRoute, newTaskRoute, taskRoute, profileRoute]),
+  authenticatedRoute.addChildren([homeRoute, newTaskRoute, taskRoute, notificationsRoute, profileRoute]),
 ]);
 
 export interface AppRouterOptions extends RouterContext {

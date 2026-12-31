@@ -1,0 +1,5 @@
+# Test overrides, merged over src/main/resources/application.yml. Integration tests drive the
+# fake task API themselves, so the background worker must not claim or poll concurrently.
+notifications:
+  worker:
+    enabled: false

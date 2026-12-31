@@ -8,6 +8,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -123,6 +124,18 @@ class ApiBoundaryTest {
                 .andExpect(status().isOk());
         mvc.perform(post("/internal/v1/outbox/claim").header("Authorization", "Bearer operator-token-0123456789"))
                 .andExpect(status().isForbidden());
+    }
+
+    /** T100/T101: the email-policy and replay surfaces need the operator credential; a user token never works. */
+    @Test
+    void protectsTheOperatorPolicyAndReplaySurfaces() throws Exception {
+        for (String path : new String[] {"/internal/v1/operator/delivery-policy/email",
+                "/internal/v1/operator/delivery-work/1/replay"}) {
+            mvc.perform(put(path).contentType("application/json").content("{\"mode\":\"capture\",\"actor\":\"x\"}"))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(post(path).header("Authorization", "Bearer user-token")).andExpect(status().isUnauthorized());
+            mvc.perform(get(path).header("Authorization", "Bearer wrong-token-0123456789")).andExpect(status().isUnauthorized());
+        }
     }
 
     @Test

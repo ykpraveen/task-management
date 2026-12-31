@@ -62,6 +62,11 @@ task-api:
 realtime:
   broadcast-url: ${REALTIME_BROADCAST_URL:http://api-gw:8000/realtime/v1/api/broadcast}
   secret-key: ${SUPABASE_SECRET_KEY:}
+notifications:
+  worker:
+    enabled: ${NOTIFICATIONS_WORKER_ENABLED:true}
+    # Poll interval for source events and delivery work (contracts/delivery.md: <= 1 second).
+    poll-interval: 1000
 email:
   smtp-host: ${SMTP_HOST:email-capture}
   smtp-port: ${SMTP_PORT:1025}

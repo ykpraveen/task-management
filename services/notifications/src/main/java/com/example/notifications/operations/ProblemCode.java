@@ -17,6 +17,7 @@ public enum ProblemCode {
     PAYLOAD_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "The file is too large"),
     UNSUPPORTED_CONTENT(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "The file type is not supported"),
     OPERATION_IN_PROGRESS(HttpStatus.CONFLICT, "The operation is still in progress"),
+    REPLAY_REFUSED(HttpStatus.CONFLICT, "The delivery cannot be replayed safely"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected error");
 
     private final HttpStatus status;

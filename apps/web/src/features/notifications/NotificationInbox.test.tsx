@@ -77,6 +77,8 @@ async function renderInbox(options: { url?: string; items?: Notification[]; coun
   server.on('GET /notifications/unread-count', () => json({ count: state.count }));
   server.on('GET /tasks', () => json({ items: [], nextCursor: null }));
   const view = render(<App queryClient={app.queryClient} router={app.router} />);
+  // The router's first render is asynchronous; wait for the signed-in header.
+  await screen.findByRole('navigation', { name: 'Main' });
   return { ...app, ...view, server, state, user: userEvent.setup() };
 }
 

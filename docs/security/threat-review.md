@@ -99,23 +99,31 @@ Compose stack).
 
 | Field | Value |
 |-------|-------|
-| Status | Not started |
-| Date | |
-| Revision | |
-| Trust boundaries | Gateway→services, service→service, browser→Realtime, email capture |
-| Reviewer | |
+| Status | Passed with registered findings |
+| Date | 2026-12-31 |
+| Revision | `f4e7497` plus the uncommitted T092–T101 changes in the same working tree; no images built or scanned for this review |
+| Trust boundaries | Browser→edge/gateway, gateway→services, service→service (notifications→task API), operator→notifications, notifications→Supabase gateway→Realtime, browser→Realtime, service→database, email capture |
+| Reviewer | Claude (AI coding assistant), at the project owner's request: source and configuration inspection plus automated tests; no manual probes against a running stack |
+
+Automated evidence run for this review on 2026-12-31: `./mvnw -pl services/notifications verify`
+(100 unit tests including `RealtimePublisherTest` 21 and `ApiBoundaryTest` 12; 85 integration
+tests including `NotificationIntegrationTest`, `NotificationConsumerPostgresTest` and
+`NotificationWorkerPostgresTest` 18), `./mvnw -pl services/gateway verify` (84),
+`./mvnw -pl tools/identity verify` (28, including `RealtimeInboxPolicyPostgresTest` 9), and the
+web unit suites (`vitest run`, 15 files) including `realtime.test.ts` and
+`NotificationInbox.test.tsx`. Nothing was run against the pinned Supabase images (SEC-005).
 
 ### US4 abuse cases
 
 | Abuse case | Evidence (test or manual probe) | Result | Finding IDs |
 |------------|---------------------------------|--------|-------------|
-| Public `/internal/**` bypass attempts | | | |
-| Missing, wrong-scope and replayed internal credentials | | | |
-| Realtime other-user, anonymous and inactive topics | | | |
-| Realtime client sends and public channels | | | |
-| Generic Broadcast and email payloads (no private task text) | | | |
-| Publisher-key exposure | | | |
-| Inbox access after reassignment | | | |
+| Public `/internal/**` bypass attempts | `GatewayIntegrationTest.deniesPathsOutsideTheAllowlist` (GET, POST and PUT to `/internal/v1/outbox/claim`, `/internal/v1/authorization/check`, `/internal/v1/operator/delivery-policy/email`, `/internal/v1/operator/delivery-work/1/replay`, `/realtime/v1/api/broadcast`, `/realtime/v1/api/tenants` all 404) and `deniesUnroutedApiPathsEvenWithAValidToken`. Config: the gateway has an allowlist and no catch-all or `/internal/**` route; the edge (`infra/edge/default.conf`) proxies only `/api/v1/`, `/auth/v1/` and the exact `/realtime/v1/websocket`, and everything else falls to static files. Services: notifications and task-api `ApiBoundaryTest.rejectsPublicRequestsCarryingInternalHeaders` (spoofed `X-Internal-Caller` on public routes is refused) | Passed: no public route reaches an internal endpoint or the Broadcast REST API | |
+| Missing, wrong-scope and replayed internal credentials | Notifications `ApiBoundaryTest.requiresInternalCredentials`, `doesNotAcceptUserTokensInternally`, `allowsOnlyTheOperatorSurface` (operator token refused on `/internal/v1/outbox/claim`), `ignoresCredentialsShorterThanSixteenCharacters`, `protectsTheOperatorPolicyAndReplaySurfaces` (new: no credential, user token and wrong token refused on the policy and replay paths); task-api `ApiBoundaryTest.requiresInternalCredentials`, `doesNotAcceptUserTokensInternally`, `enforcesExplicitScopesPerCaller`. The worker's client sends only its own credential and never forwards bodies of failed calls (`NotificationIntegrationTest.serverErrorsAndRateLimitsAreDependencyFailuresThatLeakNothing`) | Passed for missing and wrong-scope credentials. Replay: internal tokens are static and replayable until rotated; the operator actor is self-declared | SEC-003, SEC-004 |
+| Realtime other-user, anonymous and inactive topics | `RealtimeInboxPolicyPostgresTest` (real V3 migration via Flyway over Realtime stand-ins): `anActiveUserReceivesOnlyBroadcastOnTheirOwnTopic`, `anotherUsersTopicIsDenied`, `theRealtimePrefixOrAnyOtherTopicShapeIsDenied`, `anAuthenticatedSessionWithoutASubjectSeesNothing`, `theAnonRoleHasNoAccessAtAll`, `deactivatedAndDeletedAccountsAreDenied`. Publisher side: `RealtimePublisherTest.inactiveRecipientIsSuppressedWithoutPublishing`, `revokedTaskAccessIsSuppressedWithoutPublishing`. Client: `realtime.test.ts` "never opens a channel without a signed-in user" (the SDK would otherwise fall back to the public API key), "switches channels on an account switch and ignores hints from the old one", "removes the channel on sign-out". During this review the first policy draft compared only the joined channel with the user; a session for its own topic could then read other users' stored rows. Fixed before commit by also binding each row's `topic` | Passed at the SQL and client level; not yet verified on the pinned Realtime image. By design (contracts/delivery.md) an existing channel keeps its cached authorization until rejoin or a new JWT, so a just-deactivated user may still receive generic hints until then; hints carry no data and every read rechecks access | SEC-005 |
+| Realtime client sends and public channels | `RealtimeInboxPolicyPostgresTest.browsersCannotSendOrChangeMessages` (INSERT/UPDATE/DELETE as `authenticated`: permission denied), `theOnlyPolicyIsTheReceiveOnlySelectPolicy`, `theTenantStaysPrivateOnlyAcrossReseedsAndUpdates` (the image re-seeds the tenant on every boot; a trigger keeps `private_only`); `realtime.test.ts` "never sends Broadcast or Presence", "joins only the user’s own private topic" (`{config:{private:true}}`); the public Broadcast REST route is not routed (first row) | Passed at the SQL and client level; end-to-end refusal of a public join and of a client send on the pinned image is part of SEC-005 | SEC-005 |
+| Generic Broadcast and email payloads (no private task text) | `RealtimePublisherTest.sendsOneGenericPrivateMessageToTheOwnUserTopicThroughTheGatewayRoute` (body has exactly `messages[{topic,event,private,payload}]`, payload exactly `signalId` as a decimal string and `occurredAt`; `private:true`; no task ID, title or count); `realtime.test.ts` "invalidates only this user’s inbox queries for a valid hint, and ignores malformed ones". Email: `EmailDeliveryServiceTest.sendsOnlyTheGenericTemplateAddressKeyAndAuthenticatedLink`, `mapsEveryEligibleNotificationTypeToItsTemplate`; templates in `EmailTemplate` are fixed text plus the sign-in link. Inbox entries carry only IDs, type and times (`NotificationInbox.test.tsx` renders generic labels) | Passed | |
+| Publisher-key exposure | Source and config inspection: `SUPABASE_SECRET_KEY` is set only on task-api, notifications, demo-users and api-gw in `compose.yaml`; the web image gets `config.json` with the publishable key only (`infra/edge/default.conf`, `auth/supabase.ts`); no secret appears in `apps/web/src`. `RealtimePublisher` sends it only as the `apikey` header to the gateway (`RealtimePublisherTest` asserts no `Authorization` header and no query string), refuses any URL but `/realtime/v1/api/broadcast` on the gateway (`refusesAnyUrlButTheGatewayBroadcastRoute`, including Realtime's own `:4000/api/broadcast`), never logs it, and redacts it in `toString` (`neverShowsTheKey`; `DeliveryConfiguration.RealtimeProperties.toString`). Actuator exposes only health and metrics. Envoy and edge logs omit query strings | Passed for exposure; the single key is broader than the publisher needs | SEC-006 |
+| Inbox access after reassignment | `NotificationIntegrationTest.hidesEntriesAfterReassignmentAndDoesNotLetTheNewAssigneeSeeThem`, `listsOnlyEntriesWhoseTaskTheRecipientCanAccessNow`, `neverShowsAnotherRecipientsEntries`, `answers503WithoutEntriesWhenTheAuthorizationCheckFails`, `doesNotMarkReadWhenCurrentAccessCannotBeChecked`; delivery rechecks access before each send (`RealtimePublisherTest.revokedTaskAccessIsSuppressedWithoutPublishing`, `EmailDeliveryServiceTest` access cases). Client: a failed inbox read shows no entries rather than stale ones (`NotificationInbox.test.tsx` "distinguishes an empty inbox from one that failed to load") | Passed | |
 
 ## Release review (T107)
 

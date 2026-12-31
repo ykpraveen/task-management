@@ -13,6 +13,12 @@ export interface CurrentUser {
   timeZone: string | null;
 }
 
+/** The signed-in user and current access token after any Auth change, including a token refresh. */
+export interface SessionChange {
+  userId: string | null;
+  accessToken: string | null;
+}
+
 export type TeardownReason = 'sign-out' | 'account-switch' | 'session-ended' | 'unauthenticated';
 
 export type SignInResult = { ok: true } | { ok: false; message: string };
@@ -53,6 +59,7 @@ export class SessionController {
   private readonly listeners = new Set<() => void>();
   private readonly teardownListeners = new Set<(reason: TeardownReason) => void>();
   private readonly accountCleaners = new Set<() => void>();
+  private readonly sessionListeners = new Set<(change: SessionChange) => void>();
   private unsubscribeAuth: (() => void) | null = null;
   private pendingReason: TeardownReason | null = null;
 
@@ -160,6 +167,16 @@ export class SessionController {
     return () => this.accountCleaners.delete(cleaner);
   }
 
+  /**
+   * Called after every session change — sign-in, sign-out, account switch and token refresh —
+   * once teardown (if any) has run. For transports that carry the user token themselves
+   * (Realtime). Returns an unregister function.
+   */
+  onSessionChange(listener: (change: SessionChange) => void): () => void {
+    this.sessionListeners.add(listener);
+    return () => this.sessionListeners.delete(listener);
+  }
+
   onTeardown(listener: (reason: TeardownReason) => void): () => void {
     this.teardownListeners.add(listener);
     return () => this.teardownListeners.delete(listener);
@@ -192,6 +209,8 @@ export class SessionController {
       this.user = next;
       this.listeners.forEach((listener) => listener());
     }
+    const change: SessionChange = { userId: next?.id ?? null, accessToken: session?.access_token ?? null };
+    this.sessionListeners.forEach((listener) => listener(change));
   }
 
   private teardown(reason: TeardownReason): void {

@@ -1,5 +1,6 @@
 package com.example.notifications.operations;
 
+import com.example.notifications.taskapi.TaskApiUnavailableException;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -72,6 +73,13 @@ public class ApiExceptionHandler {
     @ExceptionHandler({DataAccessResourceFailureException.class, TransientDataAccessException.class})
     ProblemDetail dependency(Exception e) {
         log.warn("dependency unavailable: {}", e.getClass().getSimpleName());
+        return ProblemResponses.problem(ProblemCode.DEPENDENCY_UNAVAILABLE, "A required service is temporarily unavailable. Try again.");
+    }
+
+    /** The task-owned authorization check is unavailable: fail closed, serve nothing. */
+    @ExceptionHandler(TaskApiUnavailableException.class)
+    ProblemDetail taskApi(TaskApiUnavailableException e) {
+        log.warn("task API unavailable");
         return ProblemResponses.problem(ProblemCode.DEPENDENCY_UNAVAILABLE, "A required service is temporarily unavailable. Try again.");
     }
 

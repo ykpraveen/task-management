@@ -21,10 +21,22 @@ public record EmailPolicyHistory(List<Interval> intervals) {
         public Interval {
             Objects.requireNonNull(from, "from");
         }
+
+        boolean contains(Instant at) {
+            return !at.isBefore(from) && (until == null || at.isBefore(until));
+        }
     }
 
     /** The epoch in which email was enabled at {@code occurredAt}; empty if email was disabled then. */
     public OptionalLong enabledEpochAt(Instant occurredAt) {
-        throw new UnsupportedOperationException("T095: policy history lookup");
+        Objects.requireNonNull(occurredAt, "occurredAt");
+        // The newest matching interval wins should two ever touch at a boundary.
+        Interval match = null;
+        for (Interval interval : intervals) {
+            if (interval.contains(occurredAt) && (match == null || interval.epoch() > match.epoch())) {
+                match = interval;
+            }
+        }
+        return match != null && match.enabled() ? OptionalLong.of(match.epoch()) : OptionalLong.empty();
     }
 }

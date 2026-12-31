@@ -101,10 +101,13 @@ class GatewayIntegrationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"/internal/v1/outbox/claim", "/internal/v1/authorization/check", "/rest/v1/tasks",
-            "/storage/v1/object/task-attachments/x", "/realtime/v1/api/broadcast", "/pg/tables", "/", "/anything"})
+            "/storage/v1/object/task-attachments/x", "/realtime/v1/api/broadcast", "/pg/tables", "/", "/anything",
+            "/internal/v1/operator/delivery-policy/email", "/internal/v1/operator/delivery-work/1/replay",
+            "/realtime/v1/api/tenants"})
     void deniesPathsOutsideTheAllowlist(String path) {
         client.get().uri(path).exchange().expectStatus().isNotFound();
         client.post().uri(path).exchange().expectStatus().isNotFound();
+        client.put().uri(path).exchange().expectStatus().isNotFound();
     }
 
     @Test
