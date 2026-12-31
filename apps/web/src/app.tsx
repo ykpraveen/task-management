@@ -73,6 +73,11 @@ function RootLayout() {
                   </Link>
                 </li>
                 <li>
+                  <Link to="/tasks/new" activeProps={{ 'aria-current': 'page' }}>
+                    New task
+                  </Link>
+                </li>
+                <li>
                   <NotificationBadge key={user.id} api={api} userId={user.id} />
                 </li>
                 <li>

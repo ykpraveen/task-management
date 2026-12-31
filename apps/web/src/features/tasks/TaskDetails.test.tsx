@@ -471,6 +471,31 @@ describe('DeadlineRequestPanel (in TaskDetails)', () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  it('withdraws right after submitting with the version the submission advanced to', async () => {
+    const { server, state, user } = await renderDetails(ASSIGNEE, assigneeTask());
+    server.once(`POST ${REQUESTS_PATH}`, () => {
+      const created = makeDeadlineRequest({ proposedDueAt: '2026-12-11T16:00:00Z' });
+      state.requests = [created];
+      // Submitting advances the task version on the server.
+      state.task = { ...state.task, version: '8' };
+      return json(created, 201);
+    });
+    server.on(`POST ${REQUESTS_PATH}/${REQUEST_ID}/withdraw`, () => {
+      const withdrawn = makeDeadlineRequest({ state: 'withdrawn' });
+      state.requests = [withdrawn];
+      return json({ request: withdrawn, task: state.task }, 200, { ETag: '"9"' });
+    });
+
+    await user.type(within(panel()).getByLabelText('Proposed date'), '2026-12-11');
+    await user.type(within(panel()).getByLabelText('Reason (required)'), 'Finance closes the books a week later');
+    await user.click(within(panel()).getByRole('button', { name: 'Submit request' }));
+    await user.click(await within(panel()).findByRole('button', { name: WITHDRAW }));
+
+    expect(await within(panel()).findByText('Withdrawn')).toBeVisible();
+    const [request] = server.calls(`POST ${REQUESTS_PATH}/${REQUEST_ID}/withdraw`);
+    expectMutationHeaders(request, '8');
+  });
+
   it('maps a server field error to the proposed date and keeps the form values', async () => {
     const { server, user } = await renderDetails(ASSIGNEE, assigneeTask());
     server.once(`POST ${REQUESTS_PATH}`, () =>

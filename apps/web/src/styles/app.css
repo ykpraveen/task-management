@@ -235,6 +235,21 @@ button.primary {
   font-weight: 700;
 }
 
+/* Reflow (WCAG 1.4.10, 320 CSS px): grid items default to min-width:auto and would grow to
+   their content's width, pushing the page sideways. Let them shrink; wide data tables scroll
+   inside their own region instead (tables are exempt from reflow, the page is not). */
+.stack > *,
+.field > *,
+.combobox > *,
+.filter-form > * {
+  min-width: 0;
+}
+
+.table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 /* Forms */
 .stack {
   display: grid;

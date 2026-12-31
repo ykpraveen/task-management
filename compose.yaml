@@ -58,6 +58,9 @@ services:
       realtime:
         # Realtime's migrations create realtime.messages before its policy migration runs.
         condition: service_healthy
+      storage:
+        # Storage's migrations create storage.buckets before the attachment bucket is added.
+        condition: service_healthy
     environment:
       PGHOST: ${POSTGRES_HOST}
       PGPORT: ${POSTGRES_PORT}
@@ -65,6 +68,7 @@ services:
       PGUSER: supabase_admin
       PGPASSWORD: ${POSTGRES_PASSWORD}
       DEFAULT_TIME_ZONE: ${DEFAULT_TIME_ZONE}
+      ATTACHMENT_BUCKET: ${ATTACHMENT_BUCKET}
       IDENTITY_OWNER_PASSWORD: ${IDENTITY_OWNER_PASSWORD}
       TASK_OWNER_PASSWORD: ${TASK_OWNER_PASSWORD}
       TASK_APP_PASSWORD: ${TASK_APP_PASSWORD}
@@ -183,6 +187,9 @@ services:
       # New Realtime connections per client address per minute (default 10). Every local tab and
       # test client shares one address, so stack test runs raise it (README, CI).
       GATEWAY_RATELIMITS_REALTIMECONNECTIONSPERMINUTE: ${REALTIME_CONNECTIONS_PER_MINUTE:-10}
+      # API requests per signed-in user per minute (default 120). The E2E suite runs three
+      # browsers in parallel as the same demo users, so stack test runs raise it too.
+      GATEWAY_RATELIMITS_APIPERMINUTE: ${API_REQUESTS_PER_MINUTE:-120}
       SUPABASE_GATEWAY_URL: http://api-gw:8000
       TASK_API_URL: http://task-api:8080
       NOTIFICATIONS_URL: http://notifications:8080
@@ -385,6 +392,7 @@ services:
     profiles: ["test"]
     volumes:
       - ./tests/performance:/scripts:ro
+      - ./reports/performance:/reports
     environment:
       BASE_URL: http://web:8080
       AUTH_ISSUER: ${API_EXTERNAL_URL}
@@ -398,7 +406,8 @@ services:
       seed-performance:
         # The T073 fixture; idempotent, so repeated runs leave the data unchanged.
         condition: service_completed_successfully
-    command: ["run", "/scripts/task-management.js"]
+    # The end-of-test summary is also kept as JSON for the validation evidence.
+    command: ["run", "--summary-export", "/reports/summary.json", "/scripts/task-management.js"]
 
   # ---------------------------------------------------------------- security profile
   # Each scanner writes its SARIF/JSON report and a status file to the ignored

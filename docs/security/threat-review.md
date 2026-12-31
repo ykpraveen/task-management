@@ -132,24 +132,44 @@ from plan.md against the release revision.
 
 | Field | Value |
 |-------|-------|
-| Status | Not started |
-| Date | |
-| Revision | |
-| Trust boundaries | All |
-| Reviewer | |
+| Status | Blocked: unresolved Critical/High findings in pinned upstream images (SEC-013 to SEC-020) have no maintainer-approved exception, and the reviewed revision is not committed, so `release-gate` cannot pass |
+| Date | 2026-12-31 |
+| Revision | `417c18c` plus the uncommitted T107–T110 changes in the same working tree (SEC-023 and SEC-024 fixes, the deadline-request and live-region fixes, test fixes); images built from that tree (`task-management/*:local`) and the upstream digests listed in the findings register |
+| Trust boundaries | All: browser→edge, edge→gateway, gateway→task API and notifications, service→service (notifications→task API internal), service→database (runtime roles), browser→Realtime through the gateway, uploads and downloads (Storage), identity (Supabase Auth→directory projection), operator tools |
+| Reviewer | Claude (AI coding assistant), at the project owner's request: source and configuration inspection, the automated suites below, and live probes against the running Compose stack. Not a substitute for a human maintainer's sign-off |
+
+**Checkpoint consolidation.** US2 (T066), US3 (T078) and US4 (T101) are recorded above with
+evidence and status `Passed with registered findings`. The US1 checkpoint (T052) is recorded as
+waived by the project owner without a review; its abuse cases (tokens, API keys as tokens,
+inactive users, 404 for outsiders, guessed and large IDs, idempotency reuse, header spoofing,
+rate limits) are covered by the live probes and tests in the table below, so this release
+review stands in for it. It does not retroactively turn the waived checkpoint into a review.
+
+**Automated evidence run for this review (2026-12-31):**
+
+- `docker compose --profile test run --rm test-unit`: Java `./mvnw -B verify` in a Linux container. Gateway 61, task API 468, notifications 186, identity tools 28 tests, all passing (real PostgreSQL through Testcontainers). Web typecheck plus Vitest 29 + 198 with vitest-axe, all passing.
+- `test-contract`: the 8 container cases plus the 2 `@stack` cases (gateway restart, inactive account), all passing against the pinned Realtime, Auth and Envoy images.
+- `test-e2e`: 42 of 42 passing in Chromium, Firefox and WebKit, axe included.
+- Live probes against the stack: the commands are below. No secret or token value is recorded; tokens were minted or obtained inside the session and discarded.
 
 ### Release abuse cases
 
 | Abuse case | Evidence (test or manual probe) | Result | Finding IDs |
 |------------|---------------------------------|--------|-------------|
-| Forged and expired tokens | | | |
-| Header spoofing | | | |
-| `/internal/**` bypass | | | |
-| Runtime-role DDL and cross-schema access | | | |
-| Realtime topic abuse | | | |
-| Upload spoofing and zip bombs | | | |
-| Copied links after revocation | | | |
-| Guessed IDs | | | |
-| Deactivated users with valid JWTs | | | |
-| Metadata-driven activation | | | |
-| Scanner results reconciled with the findings register | | | |
+| Forged and expired tokens | Live, through the edge, with `GET /api/v1/tasks`: tokens signed by an unknown ES256 key, expired, not yet valid (`nbf`), wrong `aud`, wrong `iss`, `role=anon`, non-UUID `sub`, HS256 signed with the public JWK (algorithm confusion), `alg=none`, the publishable API key used as a bearer, and a tampered payload. Every one returned 401 `UNAUTHENTICATED`. Tests: `GatewayJwtValidatorTest`, the task-api and notifications `SupabaseJwtDecodersTest.rejectsWrongIssuerAudienceRoleSubjectAndExpiry`, `GatewayIntegrationTest.rejectsInvalidTokens` and `rejectsMissingTokensWithAProblem`; contract "a forged access token cannot join" | Passed | |
+| Header spoofing | Live: the outsider sent `X-User-Id`, `X-Forwarded-User`, `X-Internal-Caller`, `X-Forwarded-For`, `X-Real-IP` and `Forwarded` naming the creator, and listed the creator's task: 0 items (the creator control saw 1). Tests: `ClientHeaderStrippingTest.stripsForwardingAndIdentityHeaders` (parameterized over the forwarding and identity prefixes), `filtersAllValuesOfStrippedHeaders`, `GatewayIntegrationTest.stripsClientForwardingAndIdentityHeaders`, task-api and notifications `ApiBoundaryTest.rejectsPublicRequestsCarryingInternalHeaders`. The edge overwrites `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto` and clears `Forwarded` | Passed | |
+| `/internal/**` bypass | Live through the edge: `/internal/v1/outbox/claim`, `/internal/v1/authorization/check` and `/internal/v1/operator/delivery-policy/email` returned the SPA's static HTML or 405, never a service response; `/api/v1/internal/...` returned 401; `/api/v1//internal` returned 400. Auth admin: `/auth/v1/admin/users` first reached Supabase Auth (403 with the publishable key, 401 with a user token); after the edge fix it and its encoded and doubled-slash variants return 404. Tests: `GatewayIntegrationTest.deniesPathsOutsideTheAllowlist`, `deniesUnroutedApiPathsEvenWithAValidToken`, `doesNotRouteRealtimeWithoutAWebSocketUpgrade`; internal credential tests listed under US4 | Passed after the SEC-021 fix | SEC-003, SEC-004, SEC-021 |
+| Runtime-role DDL and cross-schema access | Live, `psql` as the `task_app` and `notification_app` runtime roles: `ALTER TABLE ... ADD COLUMN`, `DROP TABLE`, `GRANT ALL ... TO public`, `CREATE SCHEMA`, and reads of the other service's schema, `auth.users` and `identity.directory_user` were all denied; only the `identity.directory` view is readable. `postgres` (not the owner) could not even update `identity.directory_user`. Tests: `TaskRepositoryPostgresTest.cannotRunDdlOrChangePrivileges`, `cannotGrantItsPrivilegesToOthers`, `isNeitherOwnerNorSuperuser`, `cannotReadOtherServiceSchemasOrSupabaseAuth`, `runtimeRoleCannotReseedSequences`; `NotificationConsumerPostgresTest.theRuntimeRoleHasNoAccessToTheTaskSchema`; `scripts/check-migrations.sh` OK | Passed | |
+| Realtime topic abuse | Contract suite against the pinned images, all passing: "another user’s topic is denied and leaks nothing", "an anonymous client cannot join any user topic", "a forged access token cannot join", "public channels are refused by the private-only tenant", "a browser cannot send Broadcast messages, even to its own topic", "a browser cannot use Presence on its topic", "an inactive account is denied its own topic even with an unexpired token", "the channel stays authorized across a token refresh", "the client rejoins after the gateway restarts and missed hints are reconciled over HTTP". Gateway: upgrades without the allowed Origin are refused (`rejectsRealtimeUpgradesWithoutTheAllowedOrigin`; cross-site WebSocket hijacking), 10 new connections per minute per client address (`limitsNewRealtimeConnectionsPerClientAddress`) | Passed end to end on the pinned images; SEC-005 is closed by this evidence. Cached channel authorization until rejoin is the documented design | SEC-005, SEC-022 |
+| Upload spoofing and zip bombs | Tests: `AttachmentServiceTest.rejectsAZipBombWhoseEntryExpandsBeyondTheBound`, `countsInflatedBytesInsteadOfTrustingDeclaredSizes`, `rejectsContentThatDoesNotMatchTheExtension`, `aDeclaredContentTypeMustAgreeWithTheDetectedType`, `anInterruptedUploadLeavesNoObjectOrAttachmentAndCanBeRetried`. E2E (three browsers): `disguised.pdf` (non-PDF bytes) is rejected with an explained message and no retry, an empty file is refused, an oversized file is refused before upload, and an interrupted upload retried with the same `Idempotency-Key` is stored once. Live: the attachment bucket is private (`public=false`, 10 MB limit); content is served with `X-Content-Type-Options: nosniff` (now once, SEC-024) | Passed | SEC-024 |
+| Copied links after revocation | Test: `TaskContentIntegrationTest.aFormerAssigneeIsDeniedNewPlainAndRangeRequestsOnACopiedUrl`, `TaskApiIntegrationTest.reassignmentRevokesTheFormerAssignee`. E2E: the assignee copies the content URL and it works for plain and range requests; after reassignment the same URL and a new range request fail for the former assignee. Downloads need the bearer token: there are no signed public object URLs | Passed. Files already saved by the former assignee cannot be revoked, as the spec states | |
+| Guessed IDs | Live, as the outsider: the creator's task, its history, comments, attachments and content all returned 404 (the same as a non-existent ID); malformed, negative, `1e3` and above-`int64` IDs returned 422; `2^53+1` returned 404. E2E: the outsider cannot open the task or a guessed neighbouring ID, or find it in either list. Tests: `TaskApiIntegrationTest.malformedAndOutOfRangeIdsAreValidationErrors`, `idsAbove2To53AreParsedExactlyAndStillRequireAccess` | Passed | |
+| Deactivated users with valid JWTs | Live: banned the outsider through the Auth admin API inside Compose. The directory flipped to inactive in the same transaction, the still-unexpired JWT got 401 on the next API request, the outsider disappeared from assignee search, and a self-service metadata write returned 403. Unbanning restored access. Tests: task-api `ApiBoundaryTest.rejectsInactiveUsersOnEveryRequest`, `NotificationIntegrationTest.rejectsInactiveUsersEvenWithAValidToken`, `DirectorySyncPostgresTest.banDeactivatesAndUnbanReactivates`; contract "an inactive account is denied its own topic even with an unexpired token" | Passed | |
+| Metadata-driven activation | Test: `DirectorySyncPostgresTest.metadataCannotActivateAnAccount`. Live: writing `role`, `active` and `is_active` into the outsider's `raw_user_meta_data` left the directory row unchanged and gave no extra access. The probe keys were then removed with SQL; the account again has only `time_zone`, `display_name` and `email_verified`. `identity-reconcile` detected a hand-made directory drift (exit 2, `drifted=1`), `--repair` fixed it, and the next `--check` was clean | Passed | |
+| Failed dependencies return explicit errors | Live: with `notifications` stopped, the inbox returned 500 with Spring's default body. Fixed in this review: it now returns 503 `DEPENDENCY_UNAVAILABLE` (`UnavailableUpstreamTest`); task creation kept working and the outbox delivered after restart with no duplicates | Passed after the SEC-023 fix | SEC-023 |
+| Scanner results reconciled with the findings register | Gitleaks v8.30.1, Semgrep 1.190.0, and Trivy 0.77.0 (`fs` over Maven and npm, plus every runtime image) were run through the `security` profile. Every finding has a register row: SEC-007 (false positive), SEC-008 to SEC-011 (dependency CVEs, fixed by upgrades), SEC-012 (own images, fixed by rebased and upgraded images), SEC-013 to SEC-020 (pinned upstream Supabase, Envoy and Mailpit images, open). `release-gate` evaluates the reports against the register | Blocked: SEC-013 to SEC-020 are open Critical/High findings without an exception. A maintainer must upgrade those images or approve time-limited exceptions; this review does not approve any | SEC-007 to SEC-020 |
+
+**What would unblock release.** Commit the reviewed tree. Re-run the four scans on that
+commit and update the register's `Reviewed revision:`. For each of SEC-013 to SEC-020, either
+move to a fixed upstream digest or have a maintainer record an exception (rationale, owner,
+expiry, mitigation) in the register. Then run `docker compose --profile tools run --rm release-gate`.

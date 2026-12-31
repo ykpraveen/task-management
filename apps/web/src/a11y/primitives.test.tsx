@@ -7,7 +7,7 @@ import tokensCss from '../styles/tokens.css?raw';
 import { Combobox, NO_MATCHES_MESSAGE, SEARCH_FAILED_MESSAGE, type ComboboxOption } from './Combobox';
 import { Dialog } from './Dialog';
 import { ErrorSummary } from './ErrorSummary';
-import { LiveRegionProvider, NOTIFICATION_COUNT_INTERVAL_MS, useAnnouncer, type Announcer } from './LiveRegion';
+import { LiveRegionProvider, NOTIFICATION_COUNT_INTERVAL_MS, OUTCOME_HOLD_MS, useAnnouncer, type Announcer } from './LiveRegion';
 import { OverdueText, PriorityText, StatusText, UnreadText } from './StatusText';
 
 afterEach(() => {
@@ -214,6 +214,31 @@ describe('LiveRegion', () => {
 
     act(() => vi.advanceTimersByTime(NOTIFICATION_COUNT_INTERVAL_MS));
     expect(region).toHaveTextContent('3 unread notifications');
+  });
+
+  it('never lets a notification count replace the user’s own outcome that was just announced', () => {
+    vi.useFakeTimers();
+    let announcer!: Announcer;
+    render(
+      <LiveRegionProvider>
+        <AnnouncerProbe onReady={(a) => (announcer = a)} />
+      </LiveRegionProvider>,
+    );
+    const region = screen.getByTestId('live-region');
+
+    act(() => announcer.announce('Comment posted'));
+    act(() => vi.advanceTimersByTime(100));
+    act(() => announcer.announce('You have 4 unread notifications', 'notification-count'));
+    act(() => vi.advanceTimersByTime(OUTCOME_HOLD_MS - 500));
+    expect(region).toHaveTextContent('Comment posted');
+
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(region).toHaveTextContent('You have 4 unread notifications');
+
+    // A new outcome is still spoken at once, even right after a count.
+    act(() => announcer.announce('Notification marked as read'));
+    act(() => vi.advanceTimersByTime(100));
+    expect(region).toHaveTextContent('Notification marked as read');
   });
 });
 

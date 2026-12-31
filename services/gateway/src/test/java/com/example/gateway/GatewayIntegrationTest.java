@@ -304,8 +304,11 @@ class GatewayIntegrationTest {
                 .route(routes -> routes
                         .get("/jwks", (req, res) -> res.header("Content-Type", "application/json").sendString(Mono.just(TOKENS.jwks())))
                         .route(req -> req.uri().startsWith("/realtime/v1/websocket"), (req, res) -> res.sendWebsocket(
+                                // Stay open until the client leaves: closing right after the frame
+                                // races the proxy, which could then drop the frame.
                                 (in, out) -> out.sendString(Mono.just("hello apikey="
-                                        + (req.uri().contains("apikey=publishable-key-value") ? "present" : "missing")))))
+                                        + (req.uri().contains("apikey=publishable-key-value") ? "present" : "missing")))
+                                        .then().then(in.receive().then())))
                         .route(req -> true, (req, res) -> {
                             String headers = req.requestHeaders().names().stream()
                                     .map(String::toLowerCase).sorted().collect(Collectors.joining(","));

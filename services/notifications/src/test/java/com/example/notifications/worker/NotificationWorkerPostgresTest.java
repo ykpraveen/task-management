@@ -372,7 +372,8 @@ class NotificationWorkerPostgresTest {
         @BeforeEach
         void start() {
             policies = new DeliveryPolicyRepository(app, transactions);
-            at = Instant.now().plusSeconds(1);
+            // PostgreSQL keeps microseconds; Linux clocks give nanoseconds.
+            at = Instant.now().plusSeconds(1).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
             policies.change(DeliveryPolicyRepository.EMAIL, false, "reset", at);
         }
 

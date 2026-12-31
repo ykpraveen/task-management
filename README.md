@@ -233,6 +233,21 @@ docker compose --profile security run --rm scan-images
 docker compose --profile tools run --rm release-gate
 ```
 
+`test-contract` and `test-e2e` open many sessions from one address and account within minutes,
+which the gateway's production limits (10 new Realtime connections and 120 API requests per
+minute) would refuse with 429. Raise the limits for the test run only, then restore them:
+
+```sh
+REALTIME_CONNECTIONS_PER_MINUTE=120 API_REQUESTS_PER_MINUTE=600 docker compose up -d --wait gateway
+docker compose --profile test run --rm test-contract
+docker compose --profile test run --rm test-e2e
+docker compose up -d --wait gateway   # back to the defaults
+```
+
+`test-performance` runs at the default limits: each simulated employee has their own account.
+It seeds its 50 users and 1,000 tasks each (idempotently), and writes a summary to
+`reports/performance/summary.json`. Playwright reports go to `reports/contract/` and `reports/e2e/`.
+
 `test-unit` mounts the Docker socket so that Testcontainers can start PostgreSQL for the Spring
 integration suites. Scanners write reports to the ignored `reports/security/` directory.
 Findings are triaged in [docs/security/findings-register.md](docs/security/findings-register.md),

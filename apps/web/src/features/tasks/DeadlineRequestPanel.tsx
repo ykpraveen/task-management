@@ -283,6 +283,11 @@ function DeadlineRequestForm({ api, userId, task, defaultZone, onConflict }: Dea
         }),
       );
       keys.reset();
+      // Submitting advances the task version (the response carries only the request). Load the
+      // task before showing the request, so a Withdraw right away sends the current version.
+      await queryClient
+        .refetchQueries({ queryKey: taskKeys.detail(userId, task.id), exact: true })
+        .catch(() => undefined);
       queryClient.setQueryData<DeadlineRequest[]>(taskKeys.deadlineRequests(userId, task.id), (old) => [
         created,
         ...(old ?? []).filter((r) => r.id !== created.id),

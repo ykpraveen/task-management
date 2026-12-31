@@ -85,6 +85,12 @@ jobs:
     name: Composed stack, contract tests and Playwright with axe (Chromium, Firefox, WebKit)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      # The suites open many sessions from one address and account in a few minutes; raise the
+      # gateway limits for this job only (defaults stay 10 Realtime connections and 120 API
+      # requests per minute, which the gateway's own tests cover).
+      REALTIME_CONNECTIONS_PER_MINUTE: "120"
+      API_REQUESTS_PER_MINUTE: "600"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Docker and Compose are usable
@@ -122,8 +128,8 @@ jobs:
         with:
           name: stack-reports
           path: |
-            test-results/
-            playwright-report/
+            reports/contract/
+            reports/e2e/
             compose-logs.txt
           if-no-files-found: ignore
 

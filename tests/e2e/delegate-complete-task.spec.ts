@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { expectNoAxeViolations } from './support/a11y';
 import { DEMO_ACCOUNTS, signedInContext, type DemoRole } from './support/accounts';
-import { navigateByKeyboard, replaceFocusedText, tabAndPress, tabTo } from './support/keyboard';
+import { navigateByKeyboard, openTaskList, replaceFocusedText, tabAndPress, tabTo } from './support/keyboard';
 
 // US1 checkpoint (quickstart scenarios 1, 2 and 9; spec User Story 1, FR-011, FR-024, FR-025):
 // delegate a task, find it, edit it, move it through every status, negotiate its deadline and
@@ -119,7 +119,7 @@ async function expectStatus(page: Page, status: string): Promise<void> {
 
 /** Opens a task row from a personal list by keyboard and lands on its details page. */
 async function openFromList(page: Page, listName: 'Assigned to me' | 'Created by me', title: string): Promise<void> {
-  await navigateByKeyboard(page, listName);
+  await openTaskList(page, listName, title);
   const table = page.getByRole('table');
   await expect(table.locator('caption')).toBeVisible();
   const link = table.getByRole('link', { name: title, exact: true });
@@ -131,7 +131,8 @@ async function openFromList(page: Page, listName: 'Assigned to me' | 'Created by
 
 async function expectTaskAbsentFromLists(page: Page, title: string): Promise<void> {
   for (const listName of ['Assigned to me', 'Created by me'] as const) {
-    await navigateByKeyboard(page, listName);
+    // Searching for the exact title covers every page of the list, not just the first.
+    await openTaskList(page, listName, title);
     await expect(page.getByRole('link', { name: title, exact: true })).toHaveCount(0);
     await expect(page.getByText(title)).toHaveCount(0);
   }
@@ -155,7 +156,7 @@ async function createTask(
   await page.keyboard.type(task.title);
   await chooseAssignee(page, task.assignee, task.assigneeQuery);
   if (task.description) {
-    await tabTo(page, page.getByLabel('Description'));
+    await tabTo(page, page.getByRole('textbox', { name: 'Description' }));
     await page.keyboard.type(task.description);
   }
   if (task.priority) {
@@ -199,7 +200,7 @@ test.describe('US1 – delegate and complete a task', () => {
       await tabTo(c, c.getByLabel('Title (required)'));
       await c.keyboard.type(title);
       await chooseAssignee(c, 'assignee', 'Avery');
-      await tabTo(c, c.getByLabel('Description'));
+      await tabTo(c, c.getByRole('textbox', { name: 'Description' }));
       await c.keyboard.type('Collect the supplier figures and draft the review.');
       await chooseByTyping(c, c.getByLabel('Priority'), 'High');
       await tabAndPress(c, button(c, 'Create task'));
@@ -214,7 +215,7 @@ test.describe('US1 – delegate and complete a task', () => {
     });
 
     await test.step('task appears in Created by me with No deadline', async () => {
-      await navigateByKeyboard(c, 'Created by me');
+      await openTaskList(c, 'Created by me', title);
       const row = c.getByRole('row').filter({ has: c.getByRole('link', { name: title, exact: true }) });
       await expect(row).toContainText('No deadline');
       await expect(row).toContainText('To do');
@@ -227,7 +228,7 @@ test.describe('US1 – delegate and complete a task', () => {
 
     await test.step('assignee finds it in Assigned to me and cannot edit task fields', async () => {
       await openFromList(a, 'Assigned to me', title);
-      await expect(a.getByText('Collect the supplier figures and draft the review.')).toBeVisible();
+      await expect(a.getByText('Collect the supplier figures and draft the review.', { exact: true })).toBeVisible();
       await expect(editTaskControl(a)).toHaveCount(0);
       await expect(button(a, 'Save changes')).toHaveCount(0);
       await expect(button(a, 'Cancel task')).toHaveCount(0);
@@ -258,7 +259,7 @@ test.describe('US1 – delegate and complete a task', () => {
       await expect(saveButton).toBeVisible();
       await expectNoAxeViolations(c, { label: 'edit task – initial' });
 
-      await tabTo(c, c.getByLabel('Description'));
+      await tabTo(c, c.getByRole('textbox', { name: 'Description' }));
       await replaceFocusedText(c, 'Collect supplier figures, compare prices and draft the review.');
       await chooseByTyping(c, c.getByLabel('Priority'), 'Low');
       await setDateField(c, c.getByLabel('Deadline date'), isoDate(-3));
@@ -288,17 +289,17 @@ test.describe('US1 – delegate and complete a task', () => {
       await expect(pastDialog).toBeHidden();
       await expect(liveRegion(c)).toHaveText('Task saved');
       await expect(heading1(c, title)).toBeVisible();
-      await expect(c.getByText('Collect supplier figures, compare prices and draft the review.')).toBeVisible();
+      await expect(c.getByText('Collect supplier figures, compare prices and draft the review.', { exact: true })).toBeVisible();
       await expect(c.getByText('Low', { exact: true }).first()).toBeVisible();
       await expect(c.getByText(/overdue/i).first()).toBeVisible();
-      await expect(c.getByText('No deadline')).toHaveCount(0);
+      await expect(c.getByText('No deadline', { exact: true })).toHaveCount(0);
       await expectNoAxeViolations(c, { label: 'task details – creator, overdue' });
     });
 
     await test.step('assignee sees the creator\'s edits', async () => {
       await a.reload();
       await expect(heading1(a, title)).toBeVisible();
-      await expect(a.getByText('Collect supplier figures, compare prices and draft the review.')).toBeVisible();
+      await expect(a.getByText('Collect supplier figures, compare prices and draft the review.', { exact: true })).toBeVisible();
       await expect(a.getByText(/overdue/i).first()).toBeVisible();
     });
 
@@ -407,6 +408,8 @@ test.describe('US1 – delegate and complete a task', () => {
       await expect(heading1(a, title)).toBeVisible();
       const panel = requestPanel(a);
       await expect(panel).toBeVisible();
+      const effectiveDeadline = a.locator('dt', { hasText: /^Deadline$/ }).locator('xpath=following-sibling::dd[1]');
+      const deadlineBefore = await effectiveDeadline.innerText();
       await setDateField(a, panel.getByLabel('Proposed date'), date);
       await expect(panel.getByLabel('Proposed time')).toBeVisible();
       await expect(panel.getByLabel('Time zone')).toBeVisible();
@@ -416,7 +419,7 @@ test.describe('US1 – delegate and complete a task', () => {
       await expect(panel.getByText('Pending', { exact: true })).toBeVisible();
       await expectNoAxeViolations(a, { label: `deadline request – pending (${label})` });
       // A pending request does not change the effective deadline.
-      await expect(a.getByText('No deadline').first()).toBeVisible();
+      await expect(effectiveDeadline).toHaveText(deadlineBefore);
     }
 
     await test.step('assignee requests a deadline; creator approves it', async () => {
@@ -430,12 +433,12 @@ test.describe('US1 – delegate and complete a task', () => {
       await expectNoAxeViolations(c, { label: 'deadline request – creator sees pending' });
       await tabAndPress(c, panel.getByRole('button', { name: /^Approve request for / }));
       await expect(panel.getByText('Approved', { exact: true })).toBeVisible();
-      await expect(c.getByText('No deadline')).toHaveCount(0);
+      await expect(c.getByText('No deadline', { exact: true })).toHaveCount(0);
       await expectNoAxeViolations(c, { label: 'deadline request – approved' });
 
       await a.reload();
       await expect(requestPanel(a).getByText('Approved', { exact: true })).toBeVisible();
-      await expect(a.getByText('No deadline')).toHaveCount(0);
+      await expect(a.getByText('No deadline', { exact: true })).toHaveCount(0);
     });
 
     await test.step('assignee requests another deadline; creator declines it', async () => {
@@ -501,7 +504,7 @@ test.describe('US1 – delegate and complete a task', () => {
     await test.step('replacement finds the task and sees its retained history', async () => {
       const r = replacement.page;
       await openFromList(r, 'Assigned to me', title);
-      await expect(r.getByText('Collect supplier figures, compare prices and draft the review.')).toBeVisible();
+      await expect(r.getByText('Collect supplier figures, compare prices and draft the review.', { exact: true })).toBeVisible();
       await expect(historyList(r)).toContainText(blockedReason);
       await expect(historyList(r)).toContainText('Approved');
       await expect(editTaskControl(r)).toHaveCount(0);
@@ -583,7 +586,7 @@ test.describe('US1 – delegate and complete a task', () => {
       await a.reload();
       await expect(heading1(a, title)).toBeVisible();
       await expectStatus(a, 'Cancelled');
-      await expect(a.getByText('Compare three venues.')).toBeVisible();
+      await expect(a.getByText('Compare three venues.', { exact: true })).toBeVisible();
       for (const name of ['Reopen', 'Start progress', 'Mark blocked', 'Mark done', 'Cancel task']) {
         await expect(button(a, name)).toHaveCount(0);
       }

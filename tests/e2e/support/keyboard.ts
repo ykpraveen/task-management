@@ -17,8 +17,17 @@ async function isFocused(target: Locator): Promise<boolean> {
  * that is unreachable, hidden from the tab order or behind a trap fails the test.
  */
 export async function tabTo(page: Page, target: Locator, options: TabToOptions = {}): Promise<void> {
-  const { backwards = false, maxPresses = 120 } = options;
+  const { maxPresses = 120 } = options;
   await expect(target).toBeVisible();
+  // Without an explicit direction, go the short way: backwards when the target comes before the
+  // focused element in document order (long lists would otherwise need a full lap of the page).
+  const backwards =
+    options.backwards ??
+    (await target.evaluate((element) => {
+      const active = element.ownerDocument.activeElement;
+      if (!active || active === element.ownerDocument.body) return false;
+      return Boolean(active.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_PRECEDING);
+    }));
   for (let presses = 0; presses <= maxPresses; presses += 1) {
     if (await isFocused(target)) {
       await expect(target).toBeFocused();
@@ -61,5 +70,31 @@ export async function replaceFocusedText(page: Page, text: string): Promise<void
     await page.keyboard.press('Delete');
   } else {
     await page.keyboard.type(text);
+  }
+}
+
+/**
+ * Opens one of the personal task lists by keyboard (main navigation "My tasks", then the
+ * "Task lists" navigation) and, when `search` is given, narrows it with the search box so the
+ * wanted row is on the first page however many tasks the demo database already holds.
+ */
+export async function openTaskList(
+  page: Page,
+  listName: 'Assigned to me' | 'Created by me',
+  search?: string,
+): Promise<void> {
+  const listLink = page.getByRole('navigation', { name: 'Task lists' }).getByRole('link', { name: listName, exact: true });
+  if ((await listLink.count()) === 0) {
+    await navigateByKeyboard(page, 'My tasks');
+  }
+  await tabTo(page, listLink);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 2, name: listName })).toBeVisible();
+  if (search !== undefined) {
+    const form = page.getByRole('form', { name: 'Filter tasks' });
+    await tabTo(page, form.getByRole('textbox', { name: 'Search title and description' }));
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type(search);
+    await tabAndPress(page, form.getByRole('button', { name: 'Apply filters' }));
   }
 }

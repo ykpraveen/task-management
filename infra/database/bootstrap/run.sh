@@ -38,4 +38,13 @@ on conflict (singleton) do update set default_time_zone = excluded.default_time_
 \endif
 SQL
 
+echo "db-bootstrap: provisioning the private attachment bucket"
+# task-api streams every attachment through its own authorized endpoints; the bucket is never
+# public and has no RLS policies for browser roles. The limit matches task-api's 10 MB cap.
+psql -X -q -v ON_ERROR_STOP=1 -v bucket="${ATTACHMENT_BUCKET:?}" <<'SQL' >/dev/null
+insert into storage.buckets (id, name, public, file_size_limit)
+values (:'bucket', :'bucket', false, 10000000)
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit;
+SQL
+
 echo "db-bootstrap: done"

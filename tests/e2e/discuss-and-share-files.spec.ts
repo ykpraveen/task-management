@@ -431,13 +431,20 @@ test.describe('US2 – discuss work and share files', () => {
 
     await test.step('an interrupted upload is retried with the same Idempotency-Key and stored once', async () => {
       const keys: (string | null)[] = [];
-      let attempts = 0;
-      await a.route('**/api/v1/tasks/*/attachments', async (route) => {
-        if (route.request().method() !== 'POST') return route.fallback();
-        keys.push(await route.request().headerValue('Idempotency-Key'));
-        attempts += 1;
-        if (attempts === 1) return route.abort('failed');
-        return route.continue();
+      const uploads = /\/api\/v1\/tasks\/\d+\/attachments$/;
+      const recordKey = (request: import('@playwright/test').Request) => {
+        if (request.method() === 'POST' && uploads.test(request.url())) keys.push(request.headers()['idempotency-key'] ?? null);
+      };
+      a.on('request', recordKey);
+      // Fail only the first upload, then stop intercepting: the retry goes to the server untouched
+      // (WebKit's interception cannot replay a streamed file body).
+      const glob = '**/api/v1/tasks/*/attachments';
+      let failed = false;
+      await a.route(glob, async (route) => {
+        if (route.request().method() !== 'POST' || failed) return route.fallback();
+        failed = true;
+        await route.abort('failed');
+        await a.unroute(glob);
       });
 
       const retried: UploadFile = { name: 'retry-notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Retry me\n', 'utf8') };
@@ -449,7 +456,7 @@ test.describe('US2 – discuss work and share files', () => {
 
       await tabAndPress(a, retry);
       await expect(liveRegion(a)).toHaveText('retry-notes.txt uploaded');
-      await a.unroute('**/api/v1/tasks/*/attachments');
+      a.off('request', recordKey);
 
       expect(keys).toHaveLength(2);
       expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/i);
@@ -463,10 +470,13 @@ test.describe('US2 – discuss work and share files', () => {
       await c.reload();
       const download = button(attachmentsRegion(c), `Download ${report.name}`);
       const contentRequest = c.waitForRequest((request) => /\/api\/v1\/tasks\/\d+\/attachments\/\d+\/content$/.test(request.url()));
+      const saved = c.waitForEvent('download');
       await tabAndPress(c, download);
       const request = await contentRequest;
       expect(await request.headerValue('Authorization')).toMatch(/^Bearer /);
       expect((await request.response())?.status()).toBe(200);
+      // Let the browser finish saving; Firefox and WebKit refuse a reload while a download starts.
+      expect(await (await saved).failure()).toBeNull();
     });
 
     await test.step('history shows the comment and file additions', async () => {

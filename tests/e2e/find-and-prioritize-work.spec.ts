@@ -207,10 +207,12 @@ test.describe('US3 – find and prioritize personal work', () => {
       // Reached by keyboard; the native option list itself differs per browser, so pick the value directly.
       await sort.selectOption({ label: 'Latest first' });
       await applyFilters(a);
+      // Wait for the re-sorted page before reading it (allTextContents does not retry).
+      await expect(taskTable(a).getByRole('columnheader', { name: /Deadline/ })).toHaveAttribute('aria-sort', 'descending');
+      await expect(titleLinks(a)).toHaveCount(5);
       const titles = await titleLinks(a).allTextContents();
       expect(titles.indexOf(later.title)).toBe(0);
       expect(titles.slice(-2).sort()).toEqual([`${prefix} probe`, `${prefix} wiki`].sort());
-      await expect(taskTable(a).getByRole('columnheader', { name: /Deadline/ })).toHaveAttribute('aria-sort', 'descending');
     });
 
     await test.step('Back restores the previous filters; Forward reapplies the sort', async () => {
@@ -271,7 +273,10 @@ test.describe('US3 – find and prioritize personal work', () => {
     await expect(titleLinks(a)).toHaveText([`${prefix} final`], { timeout: REFRESH_BOUND_MS });
     await expect(searchBox(a)).toBeFocused();
     await expect(searchBox(a)).toHaveValue(`${prefix} unsent`);
-    expect(await liveRegion(a).textContent()).toBe(announcedBefore);
+    // The assignment is also a real new notification, which the inbox badge announces (US4,
+    // rate-limited); only the list refresh itself must stay silent.
+    const withoutInbox = (text: string | null) => (text ?? '').replace(/You have \d+ unread notifications?\.?/g, '').trim();
+    expect(withoutInbox(await liveRegion(a).textContent())).toBe(withoutInbox(announcedBefore));
     await expectNoAxeViolations(a, { label: 'assigned list – after background refresh' });
 
     await test.step('a comment draft survives refreshes of the task page', async () => {
@@ -280,7 +285,7 @@ test.describe('US3 – find and prioritize personal work', () => {
       await tabTo(a, composer);
       await a.keyboard.type('Half-written thought');
       await api.edit(task.id, { description: 'Changed while the assignee was typing' });
-      await expect(a.getByText('Changed while the assignee was typing')).toBeVisible({ timeout: REFRESH_BOUND_MS });
+      await expect(a.getByText('Changed while the assignee was typing', { exact: true })).toBeVisible({ timeout: REFRESH_BOUND_MS });
       await expect(composer).toBeFocused();
       await expect(composer).toHaveValue('Half-written thought');
     });
