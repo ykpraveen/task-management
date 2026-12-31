@@ -495,7 +495,7 @@ class TaskApiIntegrationTest {
             String id = createTask(CREATOR, ASSIGNEE, "Request flow");
 
             MvcResult submitted = mvc.perform(mutate(ASSIGNEE, post("/api/v1/tasks/" + id + "/deadline-requests"), "1", """
-                            {"proposedDueAt":"2026-12-20","proposedTimeZone":"America/New_York","reason":"Supplier delay"}
+                            {"proposedDueAt":"2030-12-20","proposedTimeZone":"America/New_York","reason":"Supplier delay"}
                             """))
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.id").isString())
@@ -513,7 +513,7 @@ class TaskApiIntegrationTest {
                     .andExpect(header().string(HttpHeaders.ETAG, "\"3\""));
 
             mvc.perform(as(ASSIGNEE, get("/api/v1/tasks/" + id)))
-                    .andExpect(jsonPath("$.dueAt").value("2026-12-21T04:59:00Z"))
+                    .andExpect(jsonPath("$.dueAt").value("2030-12-21T04:59:00Z"))
                     .andExpect(jsonPath("$.dueTimeZone").value("America/New_York"))
                     .andExpect(jsonPath("$.version").value("3"));
         }

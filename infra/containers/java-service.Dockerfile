@@ -2,7 +2,7 @@
 #   docker build -f infra/containers/java-service.Dockerfile --build-arg MODULE=services/task-api .
 ARG MODULE
 
-FROM eclipse-temurin:25-jdk@sha256:3ab7fc8d0b4ade8fef96903fb36767c1dbb4fd1535dcfad85b59c17afbbb5857 AS build
+FROM eclipse-temurin:25-jdk@sha256:a3004be8af9de358fb952d3535a3c3475d16d32430b9dff29f91a6fb8f9c8677 AS build
 ARG MODULE
 WORKDIR /src
 COPY mvnw pom.xml ./
@@ -17,8 +17,10 @@ RUN test -n "$MODULE" \
  && ./mvnw -B -q -pl "$MODULE" -am -DskipTests -Dmaven.test.skip=true package \
  && cp "$MODULE/target/app.jar" /app.jar
 
-FROM eclipse-temurin:25-jre-alpine@sha256:b7528962e65d43064d8a8b67ba175367896bc948363ea2d3fcd7f10d34e1f048
-RUN addgroup -S -g 10001 app && adduser -S -D -H -u 10001 -G app app
+FROM eclipse-temurin:25-jre-alpine@sha256:69c2a26e9894016e274c880fa542956d005b3755f84db765145185e87405bd89
+# Base digest stays pinned; apk upgrade applies Alpine security fixes released since then.
+RUN apk upgrade --no-cache \
+ && addgroup -S -g 10001 app && adduser -S -D -H -u 10001 -G app app
 WORKDIR /app
 COPY --from=build /app.jar /app/app.jar
 COPY infra/containers/java-entrypoint.sh /app/entrypoint.sh

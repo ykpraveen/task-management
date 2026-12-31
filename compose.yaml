@@ -20,6 +20,10 @@ x-java-build: &java-build
   context: .
   dockerfile: infra/containers/java-service.Dockerfile
 
+x-tools-build: &tools-build
+  context: .
+  dockerfile: infra/containers/tools.Dockerfile
+
 x-auth-env: &auth-env
   # Exact issuer and audience; keys come from the internal JWKS endpoint, ES256 only.
   AUTH_ISSUER: ${API_EXTERNAL_URL}
@@ -29,7 +33,10 @@ x-auth-env: &auth-env
 services:
   # ---------------------------------------------------------------- one-shot jobs
   setup:
-    image: node:24-alpine@sha256:8a32c8cf649a49915a66e81e7a609223c708d0adabf288ee3f4077d765542f85
+    image: task-management/tools:local
+    build: *tools-build
+    # Writes the ignored .env into the bind-mounted checkout, as before with the node image.
+    user: "0:0"
     profiles: ["tools"]
     working_dir: /workspace
     volumes:
@@ -37,6 +44,7 @@ services:
     entrypoint: ["/bin/sh", "/workspace/scripts/setup.sh"]
 
   db-bootstrap:
+    image: task-management/db-bootstrap:local
     build:
       context: .
       dockerfile: infra/containers/bootstrap.Dockerfile
@@ -172,6 +180,9 @@ services:
     environment:
       <<: *auth-env
       ALLOWED_ORIGIN: ${SITE_URL}
+      # New Realtime connections per client address per minute (default 10). Every local tab and
+      # test client shares one address, so stack test runs raise it (README, CI).
+      GATEWAY_RATELIMITS_REALTIMECONNECTIONSPERMINUTE: ${REALTIME_CONNECTIONS_PER_MINUTE:-10}
       SUPABASE_GATEWAY_URL: http://api-gw:8000
       TASK_API_URL: http://task-api:8080
       NOTIFICATIONS_URL: http://notifications:8080
@@ -196,7 +207,8 @@ services:
     environment:
       SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY}
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/index.html"]
+      # 127.0.0.1, not localhost: busybox resolves localhost to ::1 and nginx listens on IPv4.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/index.html"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -209,7 +221,9 @@ services:
       args:
         MODULE: tools/identity
     profiles: ["tools"]
-    command: ["reconcile", "--check"]
+    # `run identity-reconcile --check` (or `--repair`) replaces only the arguments.
+    entrypoint: ["/bin/sh", "/app/entrypoint.sh", "reconcile"]
+    command: ["--check"]
     depends_on:
       db-bootstrap:
         condition: service_completed_successfully
@@ -235,7 +249,8 @@ services:
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
 
   delivery-policy:
-    image: node:24-alpine@sha256:8a32c8cf649a49915a66e81e7a609223c708d0adabf288ee3f4077d765542f85
+    # Built by the setup service.
+    image: task-management/tools:local
     profiles: ["tools"]
     working_dir: /workspace
     volumes:
@@ -252,18 +267,28 @@ services:
       OPERATOR_ACTOR: ${OPERATOR_ACTOR:-${USER:-operator}}
 
   check-migrations:
-    image: alpine/git:v2.49.1@sha256:c0280cf9572316299b08544065d3bf35db65043d5e3963982ec50647d2746e26
+    # Built by the setup service; has git and a system-wide safe.directory for /workspace.
+    image: task-management/tools:local
     profiles: ["tools"]
     working_dir: /workspace
     volumes:
       - .:/workspace:ro
     environment:
       MIGRATION_BASE_REF: ${MIGRATION_BASE_REF:-main}
-    entrypoint: ["/bin/sh", "-c", "git config --global --add safe.directory /workspace && sh /workspace/scripts/check-migrations.sh"]
+    entrypoint: ["/bin/sh", "/workspace/scripts/check-migrations.sh"]
+
+  release-gate:
+    # Built by the setup service.
+    image: task-management/tools:local
+    profiles: ["tools"]
+    volumes:
+      - .:/workspace:ro
+    entrypoint: ["/bin/sh", "/workspace/scripts/release-gate.sh"]
 
   seed-performance:
-    image: postgres:17-alpine
-    profiles: ["tools"]
+    # Reuses the bootstrap image for its psql client (PostgreSQL 17).
+    image: task-management/db-bootstrap:local
+    profiles: ["tools", "test"]
     volumes:
       - ./tests/performance/fixtures:/fixtures:ro
     entrypoint: ["/bin/sh", "/fixtures/seed-sc005.sh"]
@@ -283,7 +308,7 @@ services:
   # Node-based test services install into the `node-modules-linux` volume, so the container's
   # Linux binaries never replace a host checkout's node_modules through the bind mount.
   test-unit-web:
-    image: node:24-alpine@sha256:8a32c8cf649a49915a66e81e7a609223c708d0adabf288ee3f4077d765542f85
+    image: node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
     profiles: ["test"]
     working_dir: /workspace
     volumes:
@@ -297,7 +322,7 @@ services:
   # JUnit unit and PostgreSQL-backed Spring integration suites (Testcontainers); runs the web
   # unit suite first. `docker compose --profile test run --rm test-unit` runs both.
   test-unit:
-    image: maven:3.9-eclipse-temurin-25
+    image: maven:3.9-eclipse-temurin-25@sha256:93b8a14ea2f412782e4e842651273b4d903e35cc496284f178fbbe2d67d00976
     profiles: ["test"]
     working_dir: /workspace
     depends_on:
@@ -315,7 +340,7 @@ services:
     entrypoint: ["/bin/sh", "-c", "./mvnw -B verify"]
 
   test-contract:
-    image: mcr.microsoft.com/playwright:v1.64.1-noble
+    image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
     profiles: ["test"]
     working_dir: /workspace
     depends_on:
@@ -328,13 +353,15 @@ services:
       - node-modules-linux-api-client:/workspace/packages/api-client/node_modules
     environment:
       BASE_URL: http://web:8080
+      # The Origin the gateway admits for Realtime upgrades (the browser's origin).
+      APP_ORIGIN: ${SITE_URL}
       SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
     entrypoint: ["/bin/sh", "-c", "npm ci --no-audit --no-fund && npm run test:contract"]
 
   # Playwright acceptance suites in Chromium, Firefox and WebKit with @axe-core/playwright.
   test-e2e:
-    image: mcr.microsoft.com/playwright:v1.64.1-noble
+    image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
     profiles: ["test"]
     working_dir: /workspace
     depends_on:
@@ -345,8 +372,11 @@ services:
       - node-modules-linux:/workspace/node_modules
       - node-modules-linux-web:/workspace/apps/web/node_modules
       - node-modules-linux-api-client:/workspace/packages/api-client/node_modules
+    # Share the edge's network namespace so the browser loads http://localhost:8080 and sends
+    # the same Origin as a real user; the gateway refuses any other origin.
+    network_mode: "service:web"
     environment:
-      BASE_URL: http://web:8080
+      BASE_URL: http://localhost:8080
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
     entrypoint: ["/bin/sh", "-c", "npm ci --no-audit --no-fund && npm run test:e2e"]
 
@@ -357,12 +387,61 @@ services:
       - ./tests/performance:/scripts:ro
     environment:
       BASE_URL: http://web:8080
-      SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY}
-      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      AUTH_ISSUER: ${API_EXTERNAL_URL}
+      # Local demo signing key: mints tokens for the password-less SC-005 fixture users.
+      # Stays inside this test container and is never printed.
+      JWT_KEYS: ${JWT_KEYS}
+      DURATION: ${PERF_DURATION:-3m}
     depends_on:
       web:
         condition: service_healthy
+      seed-performance:
+        # The T073 fixture; idempotent, so repeated runs leave the data unchanged.
+        condition: service_completed_successfully
     command: ["run", "/scripts/task-management.js"]
+
+  # ---------------------------------------------------------------- security profile
+  # Each scanner writes its SARIF/JSON report and a status file to the ignored
+  # reports/security/ directory; `release-gate` (tools profile) evaluates them against
+  # docs/security/findings-register.md. Scanners need network access for rules and databases.
+  scan-secrets:
+    image: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    profiles: ["security"]
+    volumes:
+      - .:/workspace:ro
+      - ./reports/security:/workspace/reports/security
+    entrypoint: ["/bin/sh", "/workspace/scripts/security/scan-secrets.sh"]
+
+  scan-source:
+    image: semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402
+    profiles: ["security"]
+    volumes:
+      - .:/workspace:ro
+      - ./reports/security:/workspace/reports/security
+    entrypoint: ["/bin/sh", "/workspace/scripts/security/scan-source.sh"]
+
+  scan-dependencies:
+    image: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    profiles: ["security"]
+    volumes:
+      - .:/workspace:ro
+      - ./reports/security:/workspace/reports/security
+      - trivy-cache:/root/.cache/trivy
+      # Local Maven repository for transitive resolution, so the scan does not depend on
+      # Maven Central rate limits. Shared with test-unit; MAVEN_CACHE=~/.m2 reuses a host cache.
+      - ${MAVEN_CACHE:-maven-cache}:/root/.m2:ro
+    entrypoint: ["/bin/sh", "/workspace/scripts/security/scan-dependencies.sh"]
+
+  # Locally built images are read through the Docker socket: build them first.
+  scan-images:
+    image: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    profiles: ["security"]
+    volumes:
+      - .:/workspace:ro
+      - ./reports/security:/workspace/reports/security
+      - trivy-cache:/root/.cache/trivy
+      - /var/run/docker.sock:/var/run/docker.sock
+    entrypoint: ["/bin/sh", "/workspace/scripts/security/scan-images.sh"]
 
   # ---------------------------------------------------------------- email capture
   email-capture:
@@ -381,3 +460,4 @@ volumes:
   node-modules-linux-web:
   node-modules-linux-api-client:
   maven-cache:
+  trivy-cache:

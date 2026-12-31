@@ -35,9 +35,22 @@ function publishableKey(): string {
   return key;
 }
 
+/**
+ * The gateway refuses Realtime upgrades without the application's Origin (cross-site WebSocket
+ * hijacking protection). Browsers always send it; this Node client must present it explicitly.
+ * Node's WebSocket (undici) accepts headers as a non-standard init option.
+ */
+const APP_ORIGIN = process.env.APP_ORIGIN ?? 'http://localhost:8080';
+class OriginWebSocket extends WebSocket {
+  constructor(url: string | URL, protocols?: string | string[]) {
+    super(url, { protocols, headers: { Origin: APP_ORIGIN } } as unknown as string[]);
+  }
+}
+
 function newClient(): SupabaseClient {
   return createClient(BASE_URL, publishableKey(), {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    realtime: { transport: OriginWebSocket as unknown as typeof WebSocket },
   });
 }
 
@@ -97,8 +110,8 @@ async function join(client: SupabaseClient, topic: string, options: { private: b
   return { channel, outcome, received, statuses };
 }
 
-async function waitForStatus(joined: Joined, status: string, timeoutMs: number): Promise<void> {
-  const from = joined.statuses.length;
+/** Waits for `status` among the statuses reported after index `from` (default: from now). */
+async function waitForStatus(joined: Joined, status: string, timeoutMs: number, from = joined.statuses.length): Promise<void> {
   await expect
     .poll(() => joined.statuses.slice(from).includes(status), { timeout: timeoutMs, intervals: [250] })
     .toBe(true);
@@ -162,8 +175,11 @@ test.describe('Realtime private inbox topics', () => {
     expect(Object.keys(message.payload).sort()).toEqual(['occurredAt', 'signalId']);
     expect(message.payload.signalId).toEqual(expect.stringMatching(/^[1-9][0-9]*$/));
     expect(Number.isNaN(Date.parse(String(message.payload.occurredAt)))).toBe(false);
+    // signalId is a DeliveryWork ID from its own sequence; on a fresh database it can equal the
+    // task ID by coincidence, so compare whole values rather than substrings.
+    const { signalId: _signalId, ...rest } = message.payload;
+    expect(Object.values(rest)).not.toContain(taskId);
     const raw = JSON.stringify(message);
-    expect(raw).not.toContain(taskId);
     expect(raw).not.toContain(RUN);
     expect(raw).not.toContain(creator.userId);
 
@@ -296,8 +312,18 @@ test.describe(`Realtime recovery and deactivation ${STACK_TAG}`, () => {
     const own = await join(assignee.client, `user:${assignee.userId}`);
     expect(own.outcome).toBe('SUBSCRIBED');
 
+    // The client may rejoin before `restartService` returns (it waits for the gateway's health
+    // check), so look for the loss and the rejoin among everything reported since the restart.
+    const beforeRestart = own.statuses.length;
     await restartService('gateway');
-    await waitForStatus(own, 'SUBSCRIBED', 60_000);
+    await waitForStatus(own, 'CHANNEL_ERROR', 60_000, beforeRestart);
+    await expect
+      .poll(() => own.statuses.slice(beforeRestart).lastIndexOf('SUBSCRIBED') > own.statuses.slice(beforeRestart).indexOf('CHANNEL_ERROR'), {
+        timeout: 60_000,
+        intervals: [250],
+        message: 'the channel rejoins after the gateway restart',
+      })
+      .toBe(true);
 
     const from = own.received.length;
     const taskId = await assignTaskTo(request, creator, assignee.userId, 'after gateway restart');

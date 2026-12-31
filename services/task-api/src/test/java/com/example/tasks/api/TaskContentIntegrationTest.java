@@ -645,7 +645,8 @@ class TaskContentIntegrationTest {
     static void assertReadyOutboxEvent(String taskId, String eventType, UUID actor, UUID recipient) {
         Map<String, Object> event = ADMIN.queryForMap("""
                 select schema_version, actor_id, array_to_string(recipient_ids, ',') as recipients, state,
-                       attempt_count, available_at <= now() as available
+                       -- The app stamps available_at with the JVM clock; allow for VM/container clock skew.
+                       attempt_count, available_at <= now() + interval '1 second' as available
                 from task.task_outbox where task_id = ? and event_type = ?
                 """, Long.parseLong(taskId), eventType);
         assertThat(((Number) event.get("schema_version")).intValue()).isEqualTo(1);
